@@ -5,14 +5,21 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.core.logging import get_logger
+from src.models.admin import AuditLog
 from src.models.events import Event, EventRegistration
 from src.models.gamification import AchievementDefinition, PointTransaction, VolunteerAchievement
 from src.models.volunteers import VolunteerProfile
+from src.services.notification_service import notification_service
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -466,7 +473,15 @@ class AchievementEngine:
                 current_rank=None,
             )
 
-        is_approved = bool(vp.user and vp.user.status == "APPROVED")
+        user_approved = bool(vp.user and vp.user.status == "APPROVED")
+        if vp.applications:
+            app_approved = any(
+                a.status == "APPROVED" and (a.current_stage or 0) >= 6
+                for a in vp.applications
+            )
+            is_approved = user_approved and app_approved
+        else:
+            is_approved = user_approved
         has_campus = bool(
             (vp.student_profile and vp.student_profile.college_name)
             or (vp.alumni_profile and vp.alumni_profile.college_name)
@@ -493,9 +508,9 @@ class AchievementEngine:
             ev_cnt_stmt = ev_cnt_stmt.where(PointTransaction.cycle_year == cycle_year)
         verified_events_count = int((await db.execute(ev_cnt_stmt)).scalar_one() or 0)
 
-        # Event categories + event dates for streak and diversity calculation
+        # Event categories + event dates (in event timezone) for streak and diversity calculation
         ev_stmt = (
-            select(Event.id, Event.category, Event.start_time)
+            select(Event.id, Event.category, Event.start_time, Event.timezone)
             .join(PointTransaction, PointTransaction.event_id == Event.id)
             .where(
                 PointTransaction.volunteer_profile_id == volunteer_profile_id,
@@ -510,20 +525,25 @@ class AchievementEngine:
 
         cat_counts: dict[str, int] = {}
         year_months: list[tuple[int, int]] = []
-        for _eid, cat, start_dt in ev_rows:
+        for _eid, cat, start_dt, ev_tz in ev_rows:
             cat_counts[cat] = cat_counts.get(cat, 0) + 1
             if start_dt:
-                year_months.append((start_dt.year, start_dt.month))
+                aware_dt = start_dt.replace(tzinfo=UTC) if start_dt.tzinfo is None else start_dt
+                try:
+                    local_dt = aware_dt.astimezone(ZoneInfo(ev_tz or "Asia/Kolkata"))
+                except Exception:
+                    local_dt = aware_dt
+                year_months.append((local_dt.year, local_dt.month))
 
         max_streak = _compute_max_consecutive_months(year_months)
 
-        # Early bird registrations: registered within 24 hours of event creation
+        # Early bird registrations: registered within 24 hours of event opening/publication
         reg_stmt = (
-            select(EventRegistration.created_at, Event.created_at)
+            select(EventRegistration.event_id, EventRegistration.created_at, Event.created_at)
             .join(Event, EventRegistration.event_id == Event.id)
             .where(
                 EventRegistration.volunteer_profile_id == volunteer_profile_id,
-                EventRegistration.status != "WITHDRAWN",
+                EventRegistration.status.notin_(("WITHDRAWN", "DECLINED")),
             )
         )
         if cycle_year is not None:
@@ -534,13 +554,34 @@ class AchievementEngine:
                 EventRegistration.created_at < end_y,
             )
         reg_rows = (await db.execute(reg_stmt)).all()
-        early_count = 0
-        for reg_created, ev_created in reg_rows:
-            if reg_created and ev_created:
+
+        # Look up publication timestamps from AuditLog if an event transitioned from DRAFT -> PUBLISHED
+        event_ids = [str(r[0]) for r in reg_rows]
+        published_at_map: dict[str, datetime] = {}
+        if event_ids:
+            pub_stmt = (
+                select(AuditLog.resource_id, AuditLog.created_at, AuditLog.new_state)
+                .where(
+                    AuditLog.resource_id.in_(event_ids),
+                    AuditLog.action.in_(("EVENT_PUBLISHED", "EVENT_STATUS_CHANGED")),
+                )
+                .order_by(AuditLog.created_at.asc())
+            )
+            for res_id, pub_dt, new_state in (await db.execute(pub_stmt)).all():
+                if res_id not in published_at_map and isinstance(new_state, dict):
+                    if new_state.get("status") == "PUBLISHED":
+                        published_at_map[res_id] = pub_dt
+
+        early_event_ids: set[uuid.UUID] = set()
+        for ev_id, reg_created, ev_created in reg_rows:
+            opened_at = published_at_map.get(str(ev_id), ev_created)
+            if reg_created and opened_at:
                 rc = reg_created.replace(tzinfo=UTC) if reg_created.tzinfo is None else reg_created
-                ec = ev_created.replace(tzinfo=UTC) if ev_created.tzinfo is None else ev_created
-                if rc <= ec + timedelta(hours=24):
-                    early_count += 1
+                ec = opened_at.replace(tzinfo=UTC) if opened_at.tzinfo is None else opened_at
+                delta = rc - ec
+                if timedelta(0) <= delta <= timedelta(hours=24):
+                    early_event_ids.add(ev_id)
+        early_count = len(early_event_ids)
 
         # Current leaderboard rank (for selected year or current year)
         rank_year = cycle_year or datetime.now(UTC).year
@@ -670,6 +711,29 @@ class AchievementEngine:
 
         return is_eligible, current_val, progress, evidence
 
+    async def _notify_badge_unlocked(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID | None,
+        defn: AchievementDefinition,
+    ) -> None:
+        """Create an in-app notification for a newly unlocked badge without failing the award."""
+        if user_id is None:
+            return
+        try:
+            async with db.begin_nested():
+                await notification_service.create_in_app_notification(
+                    db=db,
+                    user_id=user_id,
+                    title=f"Badge Unlocked: {defn.title}",
+                    message=f"Congratulations! You earned the {defn.tier.title()} badge '{defn.title}'.",
+                    type="ACHIEVEMENT_UNLOCKED",
+                    action_url=f"/achievements/{defn.id}",
+                    dispatch_push=True,
+                )
+        except Exception as exc:
+            logger.warning("Failed to dispatch achievement notification for %s: %s", defn.code, exc)
+
     async def evaluate_volunteer(
         self,
         db: AsyncSession,
@@ -681,6 +745,12 @@ class AchievementEngine:
         """Evaluate all active non-period (and optionally rank) badges for a volunteer."""
         definitions = await self.ensure_official_catalogue(db)
         metrics = await self.collect_volunteer_metrics(db, volunteer_profile_id, cycle_year=None)
+
+        vp_user_id = (
+            await db.execute(
+                select(VolunteerProfile.user_id).where(VolunteerProfile.id == volunteer_profile_id)
+            )
+        ).scalar_one_or_none()
 
         existing_stmt = select(VolunteerAchievement).where(
             VolunteerAchievement.volunteer_profile_id == volunteer_profile_id
@@ -702,21 +772,26 @@ class AchievementEngine:
             is_eligible, current_val, _pct, evidence = self.evaluate_definition(defn, metrics)
             if is_eligible:
                 evidence["trigger_source"] = trigger_source
-                badge = VolunteerAchievement(
-                    volunteer_profile_id=volunteer_profile_id,
-                    achievement_id=defn.id,
-                    awarded_at=datetime.now(UTC),
-                    achievement_value=current_val,
-                    evaluation_period=period_key,
-                    evidence_metadata=evidence,
-                    status="EARNED",
-                )
-                db.add(badge)
-                existing_keys.add((defn.id, period_key))
-                awarded_count += 1
+                try:
+                    async with db.begin_nested():
+                        badge = VolunteerAchievement(
+                            volunteer_profile_id=volunteer_profile_id,
+                            achievement_id=defn.id,
+                            awarded_at=datetime.now(UTC),
+                            achievement_value=current_val,
+                            evaluation_period=period_key,
+                            evidence_metadata=evidence,
+                            status="EARNED",
+                        )
+                        db.add(badge)
+                        await db.flush()
+                    existing_keys.add((defn.id, period_key))
+                    awarded_count += 1
+                    await self._notify_badge_unlocked(db, vp_user_id, defn)
+                except IntegrityError:
+                    # Concurrent worker already persisted this award
+                    existing_keys.add((defn.id, period_key))
 
-        if awarded_count > 0:
-            await db.flush()
         return awarded_count
 
     async def evaluate_period_leaderboard_badges(
@@ -757,6 +832,16 @@ class AchievementEngine:
         if not target_defs:
             return 0
 
+        vp_ids = [row[0] for row in ranked_rows]
+        vp_user_rows = (
+            await db.execute(
+                select(VolunteerProfile.id, VolunteerProfile.user_id).where(
+                    VolunteerProfile.id.in_(vp_ids)
+                )
+            )
+        ).all()
+        vp_user_map = {r[0]: r[1] for r in vp_user_rows}
+
         awards_granted = 0
         for defn in target_defs:
             max_rank = int(defn.criteria_threshold)
@@ -773,25 +858,29 @@ class AchievementEngine:
                 if (await db.execute(chk_stmt)).scalar_one_or_none():
                     continue
 
-                badge = VolunteerAchievement(
-                    volunteer_profile_id=vp_id,
-                    achievement_id=defn.id,
-                    awarded_at=datetime.now(UTC),
-                    achievement_value=Decimal(rank),
-                    evaluation_period=period_key,
-                    evidence_metadata={
-                        "period_type": period_type,
-                        "period_key": period_key,
-                        "rank": rank,
-                        "period_points": str(pts),
-                    },
-                    status="EARNED",
-                )
-                db.add(badge)
-                awards_granted += 1
+                try:
+                    async with db.begin_nested():
+                        badge = VolunteerAchievement(
+                            volunteer_profile_id=vp_id,
+                            achievement_id=defn.id,
+                            awarded_at=datetime.now(UTC),
+                            achievement_value=Decimal(rank),
+                            evaluation_period=period_key,
+                            evidence_metadata={
+                                "period_type": period_type,
+                                "period_key": period_key,
+                                "rank": rank,
+                                "period_points": str(pts),
+                            },
+                            status="EARNED",
+                        )
+                        db.add(badge)
+                        await db.flush()
+                    awards_granted += 1
+                    await self._notify_badge_unlocked(db, vp_user_map.get(vp_id), defn)
+                except IntegrityError:
+                    continue
 
-        if awards_granted > 0:
-            await db.flush()
         return awards_granted
 
 

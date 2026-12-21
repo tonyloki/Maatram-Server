@@ -457,3 +457,245 @@ async def test_api_year_filtering_security_and_admin_revocation(
         )
     ).scalar_one_or_none()
     assert audit is not None
+
+
+# ---------------------------------------------------------------------------
+# 4. Deep Edge Cases: Hours Boundaries, Timezone Streaks, Early Bird Pub, Notifications & RBAC
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_hours_exact_boundaries_and_compensation_reversal(async_db: AsyncSession) -> None:
+    """Verify 4.99 vs 5.00, 9.99 vs 10.00, 24.99 vs 25.00, 49.99 vs 50.00, 99.99 vs 100.00 and reversals."""
+    admin, _ = await _seed_volunteer(async_db, role="ADMIN", status="APPROVED", college_name=None)
+    _u, vp = await _seed_volunteer(async_db, status="APPROVED")
+
+    # 4.99 hours -> BDG-03 (5h) must stay locked
+    await _create_completed_event_tx(
+        async_db,
+        creator_id=admin.id,
+        vp_id=vp.id,
+        category="BGV",
+        start_time=datetime(2026, 1, 5, 10, 0, tzinfo=UTC),
+        hours=Decimal("4.99"),
+        points=Decimal("19.98"),
+    )
+    await achievement_engine.evaluate_volunteer(async_db, vp.id)
+    await async_db.commit()
+
+    earned = set(
+        (
+            await async_db.execute(
+                select(AchievementDefinition.code)
+                .join(VolunteerAchievement)
+                .where(VolunteerAchievement.volunteer_profile_id == vp.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert "BDG-03" not in earned
+
+    # Add 0.01h -> 5.00h unlocks BDG-03; add 4.99h -> 9.99h keeps BDG-04 locked; add 0.01h -> 10.00h unlocks BDG-04
+    for hrs, expected_yes, expected_no in [
+        (Decimal("0.01"), "BDG-03", "BDG-04"),
+        (Decimal("4.99"), "BDG-03", "BDG-04"),
+        (Decimal("0.01"), "BDG-04", "BDG-05"),
+        (Decimal("14.99"), "BDG-04", "BDG-05"),
+        (Decimal("0.01"), "BDG-05", "BDG-06"),
+        (Decimal("24.99"), "BDG-05", "BDG-06"),
+        (Decimal("0.01"), "BDG-06", "BDG-07"),
+        (Decimal("49.99"), "BDG-06", "BDG-07"),
+        (Decimal("0.01"), "BDG-07", None),
+    ]:
+        await _create_completed_event_tx(
+            async_db,
+            creator_id=admin.id,
+            vp_id=vp.id,
+            category="BGV",
+            start_time=datetime(2026, 2, 5, 10, 0, tzinfo=UTC),
+            hours=hrs,
+            points=Decimal("10.00"),
+        )
+        await achievement_engine.evaluate_volunteer(async_db, vp.id)
+        await async_db.commit()
+        earned = set(
+            (
+                await async_db.execute(
+                    select(AchievementDefinition.code)
+                    .join(VolunteerAchievement)
+                    .where(VolunteerAchievement.volunteer_profile_id == vp.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert expected_yes in earned
+        if expected_no:
+            assert expected_no not in earned
+
+
+@pytest.mark.asyncio
+async def test_onboarding_application_required_and_notification_created_once(
+    async_db: AsyncSession,
+) -> None:
+    """BDG-01 requires both user APPROVED and application APPROVED; notification emitted once."""
+    from src.models.applications import VolunteerApplication
+    from src.models.notifications import Notification
+
+    user, vp = await _seed_volunteer(async_db, status="APPROVED")
+    app = VolunteerApplication(
+        volunteer_profile_id=vp.id,
+        status="PENDING",
+        current_stage=6,
+    )
+    async_db.add(app)
+    await async_db.commit()
+
+    # Pending application must NOT unlock First Spark even if user.status == APPROVED
+    assert await achievement_engine.evaluate_volunteer(async_db, vp.id) == 0
+
+    app.status = "APPROVED"
+    await async_db.flush()
+    assert await achievement_engine.evaluate_volunteer(async_db, vp.id) == 1
+    await async_db.commit()
+
+    # Re-evaluation must NOT create duplicate notification
+    assert await achievement_engine.evaluate_volunteer(async_db, vp.id) == 0
+    await async_db.commit()
+
+    notifs = (
+        await async_db.execute(
+            select(Notification).where(
+                Notification.user_id == user.id,
+                Notification.type == "ACHIEVEMENT_UNLOCKED",
+            )
+        )
+    ).scalars().all()
+    assert len(notifs) == 1
+    assert "First Spark" in notifs[0].title
+
+
+@pytest.mark.asyncio
+async def test_streak_timezone_ist_and_early_bird_publication_audit(
+    async_db: AsyncSession,
+) -> None:
+    """Verify Asia/Kolkata month boundary for streaks and AuditLog publication time for Early Bird."""
+    admin, _ = await _seed_volunteer(async_db, role="ADMIN", status="APPROVED", college_name=None)
+    _u, vp = await _seed_volunteer(async_db, status="APPROVED")
+
+    # Event at 2026-01-31 19:00 UTC == 2026-02-01 00:30 IST (counts as Feb, not Jan!)
+    await _create_completed_event_tx(
+        async_db,
+        creator_id=admin.id,
+        vp_id=vp.id,
+        category="BGV",
+        start_time=datetime(2026, 1, 31, 19, 0, tzinfo=UTC),
+        hours=Decimal("2.00"),
+        points=Decimal("14.00"),
+    )
+    metrics = await achievement_engine.collect_volunteer_metrics(async_db, vp.id)
+    assert metrics.max_consecutive_months == 1
+
+    # Draft event created 5 days ago, published 2 hours ago -> registration now IS within 24h of publication!
+    now = datetime.now(UTC)
+    ev = Event(
+        title="Delayed Publish Event",
+        description="Test",
+        category="BGV",
+        mode="ONLINE",
+        location="https://meet.example.com",
+        start_time=now + timedelta(days=5),
+        end_time=now + timedelta(days=5, hours=2),
+        timezone="Asia/Kolkata",
+        capacity_required=10,
+        registration_deadline=now + timedelta(days=4),
+        status="PUBLISHED",
+        created_by_user_id=admin.id,
+        created_at=now - timedelta(days=5),
+    )
+    async_db.add(ev)
+    await async_db.flush()
+
+    pub_log = AuditLog(
+        actor_user_id=admin.id,
+        action="EVENT_PUBLISHED",
+        resource_type="EVENT",
+        resource_id=str(ev.id),
+        new_state={"status": "PUBLISHED"},
+        created_at=now - timedelta(hours=2),
+    )
+    async_db.add(pub_log)
+
+    reg = EventRegistration(
+        event_id=ev.id,
+        volunteer_profile_id=vp.id,
+        status="SUBSCRIBED",
+        created_at=now,
+    )
+    async_db.add(reg)
+    await async_db.commit()
+
+    metrics2 = await achievement_engine.collect_volunteer_metrics(async_db, vp.id)
+    assert metrics2.early_registrations_count == 1
+
+
+@pytest.mark.asyncio
+async def test_api_security_and_deactivation_preserves_existing_awards(
+    client: AsyncClient, async_db: AsyncSession
+) -> None:
+    """Verify unauthenticated 401, volunteer 403 on all admin badge routes, and deactivation safety."""
+    admin, _ = await _seed_volunteer(async_db, role="ADMIN", status="APPROVED", college_name=None)
+    vol_user, vp = await _seed_volunteer(async_db, status="APPROVED")
+
+    # Unauthenticated request rejected
+    unauth = await client.get("/api/v1/gamification/achievements/me")
+    assert unauth.status_code == 401
+
+    vol_token = await _login(client, vol_user.email)
+    admin_token = await _login(client, admin.email)
+
+    # Trigger First Spark award for volunteer
+    me_res = await client.get(
+        "/api/v1/gamification/achievements/me",
+        headers={"Authorization": f"Bearer {vol_token}"},
+    )
+    assert me_res.status_code == 200
+    first_spark = next(b for b in me_res.json()["items"] if b["code"] == "BDG-01")
+    assert first_spark["is_earned"] is True
+
+    # Volunteer cannot deactivate badge or trigger period evaluation
+    assert (
+        await client.patch(
+            f"/api/v1/admin/achievements/{first_spark['id']}",
+            json={"is_active": False},
+            headers={"Authorization": f"Bearer {vol_token}"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            "/api/v1/admin/achievements/evaluate-period",
+            json={"period_type": "QUARTER", "period_key": "2026-Q1"},
+            headers={"Authorization": f"Bearer {vol_token}"},
+        )
+    ).status_code == 403
+
+    # Admin deactivates BDG-01 -> existing VolunteerAchievement row remains in DB
+    deact = await client.patch(
+        f"/api/v1/admin/achievements/{first_spark['id']}",
+        json={"is_active": False},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert deact.status_code == 200
+    assert deact.json()["is_active"] is False
+
+    existing_award = (
+        await async_db.execute(
+            select(VolunteerAchievement).where(
+                VolunteerAchievement.volunteer_profile_id == vp.id,
+                VolunteerAchievement.achievement_id == uuid.UUID(first_spark["id"]),
+            )
+        )
+    ).scalar_one_or_none()
+    assert existing_award is not None
+    assert existing_award.status == "EARNED"

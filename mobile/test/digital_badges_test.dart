@@ -101,4 +101,52 @@ void main() {
       expect(find.text('Share Achievement'), findsOneWidget);
     },
   );
+
+  for (final width in [320.0, 360.0, 390.0, 430.0, 768.0]) {
+    testWidgets(
+      'AchievementsScreen renders without overflow at ${width.toInt()}dp width',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final mockRepo = MockGamificationRepository();
+        when(() => mockRepo.getAchievements(cycleYear: any(named: 'cycleYear')))
+            .thenAnswer((_) async => _build19BadgesModel());
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              gamificationRepositoryProvider.overrideWithValue(mockRepo),
+            ],
+            child: const MaterialApp(home: AchievementsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 of 19 Badges Unlocked'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('AchievementsScreen displays error and retry state cleanly',
+      (WidgetTester tester) async {
+    final mockRepo = MockGamificationRepository();
+    when(() => mockRepo.getAchievements(cycleYear: any(named: 'cycleYear')))
+        .thenThrow(Exception('Network error'));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          gamificationRepositoryProvider.overrideWithValue(mockRepo),
+        ],
+        child: const MaterialApp(home: AchievementsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Unable to load achievements right now.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
 }
