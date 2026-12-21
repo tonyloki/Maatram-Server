@@ -134,11 +134,14 @@ class GamificationRepository:
         events_res = await db.execute(events_stmt)
         completed_events = events_res.scalar_one()
 
-        # Earned badges count (lifetime)
+        # Earned badges count (lifetime, non-revoked)
         badge_stmt = (
             select(func.count())
             .select_from(VolunteerAchievement)
-            .where(VolunteerAchievement.volunteer_profile_id == volunteer_profile_id)
+            .where(
+                VolunteerAchievement.volunteer_profile_id == volunteer_profile_id,
+                VolunteerAchievement.status == "EARNED",
+            )
         )
         badge_res = await db.execute(badge_stmt)
         badge_count = badge_res.scalar_one()
@@ -245,19 +248,27 @@ class GamificationRepository:
     async def list_active_achievement_definitions(
         self, db: AsyncSession
     ) -> list[AchievementDefinition]:
-        """Fetch all active achievement criteria."""
-        stmt = select(AchievementDefinition).where(AchievementDefinition.is_active.is_(True))
+        """Fetch all active achievement criteria ordered by sort_order."""
+        stmt = (
+            select(AchievementDefinition)
+            .where(AchievementDefinition.is_active.is_(True))
+            .order_by(AchievementDefinition.sort_order.asc(), AchievementDefinition.created_at.asc())
+        )
         result = await db.execute(stmt)
         return list(result.scalars().all())
 
     async def get_volunteer_achievements(
         self, db: AsyncSession, volunteer_profile_id: uuid.UUID
     ) -> list[VolunteerAchievement]:
-        """Fetch all badges earned by a volunteer."""
+        """Fetch all active earned badges for a volunteer."""
         stmt = (
             select(VolunteerAchievement)
-            .where(VolunteerAchievement.volunteer_profile_id == volunteer_profile_id)
+            .where(
+                VolunteerAchievement.volunteer_profile_id == volunteer_profile_id,
+                VolunteerAchievement.status == "EARNED",
+            )
             .options(selectinload(VolunteerAchievement.definition))
+            .order_by(VolunteerAchievement.awarded_at.desc())
         )
         result = await db.execute(stmt)
         return list(result.scalars().all())
@@ -277,60 +288,10 @@ class GamificationRepository:
         return badge
 
     async def seed_default_achievements_if_empty(self, db: AsyncSession) -> None:
-        """Seed standard achievement badges if catalog is empty."""
-        stmt = select(func.count()).select_from(AchievementDefinition)
-        res = await db.execute(stmt)
-        if res.scalar_one() > 0:
-            return
+        """Ensure the official 19-badge mentor catalog exists in achievement_definitions."""
+        from src.services.achievement_engine import achievement_engine
 
-        defaults = [
-            AchievementDefinition(
-                code="FIRST_STEP",
-                title="First Step",
-                description="Attended and completed your first volunteering event.",
-                icon_url="https://assets.maatram.org/badges/first_step.svg",
-                category="MILESTONE",
-                criteria_type="TOTAL_EVENTS",
-                criteria_threshold=Decimal("1.00"),
-                is_active=True,
-            ),
-            AchievementDefinition(
-                code="DEDICATED_VOLUNTEER",
-                title="Dedicated Volunteer",
-                description="Completed 10 hours of verified volunteering service.",
-                icon_url="https://assets.maatram.org/badges/dedicated.svg",
-                category="HOURS",
-                criteria_type="TOTAL_HOURS",
-                criteria_threshold=Decimal("10.00"),
-                is_active=True,
-            ),
-            AchievementDefinition(
-                code="PILLAR_OF_MAATRAM",
-                title="Pillar of Maatram",
-                description="Attended and completed 10 volunteering events.",
-                icon_url="https://assets.maatram.org/badges/pillar.svg",
-                category="EVENTS",
-                criteria_type="TOTAL_EVENTS",
-                criteria_threshold=Decimal("10.00"),
-                is_active=True,
-            ),
-            AchievementDefinition(
-                code="CENTURION",
-                title="Centurion",
-                description="Achieved 100 hours of selfless volunteering contribution.",
-                icon_url="https://assets.maatram.org/badges/centurion.svg",
-                category="HOURS",
-                criteria_type="TOTAL_HOURS",
-                criteria_threshold=Decimal("100.00"),
-                is_active=True,
-            ),
-        ]
-        for d in defaults:
-            chk = select(AchievementDefinition).where(AchievementDefinition.code == d.code)
-            existing = (await db.execute(chk)).scalar_one_or_none()
-            if not existing:
-                db.add(d)
-        await db.flush()
+        await achievement_engine.ensure_official_catalogue(db)
 
 
 gamification_repository = GamificationRepository()

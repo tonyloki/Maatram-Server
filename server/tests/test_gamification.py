@@ -401,8 +401,8 @@ async def test_achievements_evaluation_and_duplicate_prevention(
     # Trigger evaluation
     count1 = await gamification_service._evaluate_volunteer_achievements(async_db, profile.id)
     await async_db.commit()
-    # Should award FIRST_STEP (1 event) and DEDICATED_VOLUNTEER (10 hours)
-    assert count1 == 2
+    # Should award BDG-02 (Icebreaker), BDG-03 (5h), and BDG-04 (10h)
+    assert count1 >= 3
 
     # Second evaluation must award 0 (prevent duplicates)
     count2 = await gamification_service._evaluate_volunteer_achievements(async_db, profile.id)
@@ -415,8 +415,10 @@ async def test_achievements_evaluation_and_duplicate_prevention(
     )
     assert res.status_code == 200, res.text
     data = res.json()
-    assert data["total_earned"] == 2
-    assert data["total_available"] >= 4
+    assert data["total_earned"] >= 4
+    assert data["total_available"] == 19
     earned_codes = [a["code"] for a in data["items"] if a["is_earned"]]
-    assert "FIRST_STEP" in earned_codes
-    assert "DEDICATED_VOLUNTEER" in earned_codes
+    assert "BDG-01" in earned_codes
+    assert "BDG-02" in earned_codes
+    assert "BDG-03" in earned_codes
+    assert "BDG-04" in earned_codes

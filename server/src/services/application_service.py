@@ -230,6 +230,14 @@ class ApplicationService:
         except Exception:
             logger.warning("Failed to enqueue welcome email outbox job", exc_info=True)
 
+        # Evaluate onboarding achievement (First Spark)
+        if profile:
+            from src.services.achievement_engine import achievement_engine
+
+            await achievement_engine.evaluate_volunteer(
+                db, profile.id, trigger_source="APPLICATION_APPROVED"
+            )
+
         await db.commit()
         return ApplicationResponse.model_validate(app)
 

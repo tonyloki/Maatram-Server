@@ -11,6 +11,7 @@ import '../../../core/widgets/badges/category_badge.dart';
 import '../../../core/widgets/buttons/maatram_button.dart';
 import '../../../core/widgets/layout/avatar.dart';
 import '../../../core/widgets/layout/organic_background.dart';
+import '../../gamification/presentation/widgets/achievements_tab_view.dart';
 import '../../home/state/home_controller.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -42,35 +43,49 @@ class ProfileScreen extends ConsumerWidget {
     final mobileNumber = profile?.mobileNumber ?? '—';
 
     return MaatramOrganicBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
+      child: DefaultTabController(
+        length: 2,
+        child: Scaffold(
           backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_rounded,
-                color: MaatramColors.deepNavy),
-            onPressed: () => context.pop(),
-          ),
-          title: Text(
-            'Volunteer Profile',
-            style: MaatramTypography.headlineMedium.copyWith(
-              fontFamily: 'Georgia',
-              fontWeight: FontWeight.bold,
-              color: MaatramColors.deepNavy,
-            ),
-          ),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.edit_outlined,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded,
                   color: MaatramColors.deepNavy),
-              onPressed: () => context.push(RouteNames.editProfilePath),
+              onPressed: () => context.pop(),
             ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(MaatramSpacing.md),
-          children: [
+            title: Text(
+              'Volunteer Profile',
+              style: MaatramTypography.headlineMedium.copyWith(
+                fontFamily: 'Georgia',
+                fontWeight: FontWeight.bold,
+                color: MaatramColors.deepNavy,
+              ),
+            ),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.edit_outlined,
+                    color: MaatramColors.deepNavy),
+                onPressed: () => context.push(RouteNames.editProfilePath),
+              ),
+            ],
+            bottom: const TabBar(
+              labelColor: MaatramColors.deepNavy,
+              unselectedLabelColor: MaatramColors.secondaryText,
+              indicatorColor: MaatramColors.primaryGold,
+              indicatorWeight: 3,
+              tabs: [
+                Tab(text: 'Overview'),
+                Tab(text: 'Achievements'),
+              ],
+            ),
+          ),
+          body: TabBarView(
+            children: [
+              ListView(
+                padding: const EdgeInsets.all(MaatramSpacing.md),
+                children: [
             // Avatar and summary card
             Container(
               padding: const EdgeInsets.all(MaatramSpacing.lg),
@@ -223,7 +238,11 @@ class ProfileScreen extends ConsumerWidget {
             const SizedBox(height: MaatramSpacing.md),
           ],
         ),
-      ),
+        const AchievementsTabView(),
+      ],
+    ),
+    ),
+    ),
     );
   }
 

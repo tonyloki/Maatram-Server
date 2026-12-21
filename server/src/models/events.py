@@ -49,7 +49,7 @@ class Event(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __table_args__ = (
         CheckConstraint(
-            "category IN ('SCHOOL_VISIT', 'BGV', 'ADMISSIONS', 'MOCK_INTERVIEW', 'PANEL_INTERVIEW', 'OTHER')",
+            "category IN ('SCHOOL_VISIT', 'BGV', 'ADMISSIONS', 'MOCK_INTERVIEW', 'PANEL_INTERVIEW', 'CAREER_GUIDANCE', 'OTHER')",
             name="chk_events_category",
         ),
         CheckConstraint(

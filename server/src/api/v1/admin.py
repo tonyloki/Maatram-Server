@@ -10,6 +10,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import get_db, require_role, verify_csrf
 from src.models.users import User
 from src.schemas.admin import AdminDashboardResponse, AuditLogListResponse
+from src.schemas.gamification import (
+    AdminAchievementCatalogueItem,
+    AdminAchievementCatalogueResponse,
+    AdminAchievementUpdateRequest,
+    AdminBadgeAwardItem,
+    AdminBadgeAwardsListResponse,
+    AdminRevokeAwardRequest,
+    PeriodEvaluationRequest,
+    PeriodEvaluationResponse,
+)
 from src.schemas.notification import (
     OutboxJobListResponse,
     OutboxRetryResponse,
@@ -23,6 +33,7 @@ from src.schemas.report import (
     StudentContributionReportResponse,
 )
 from src.services.admin_service import admin_service
+from src.services.gamification_service import gamification_service
 from src.services.notification_service import notification_service
 from src.services.report_service import report_service
 
@@ -295,4 +306,102 @@ async def list_audit_logs(
         to_date=to_date,
         page=page,
         limit=limit,
+    )
+
+
+# Digital Badge & Achievement Management (Admin only)
+@router.get(
+    "/achievements",
+    response_model=AdminAchievementCatalogueResponse,
+    summary="List complete digital badge catalogue with award counts (Admin only)",
+)
+async def admin_list_achievements(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+) -> AdminAchievementCatalogueResponse:
+    """View all 19 badge definitions, criteria, and award counts."""
+    return await gamification_service.admin_list_achievements(db=db, current_user=current_user)
+
+
+@router.patch(
+    "/achievements/{badge_id}",
+    response_model=AdminAchievementCatalogueItem,
+    dependencies=[Depends(verify_csrf)],
+    summary="Activate or deactivate a badge definition (Admin only)",
+)
+async def admin_update_achievement(
+    badge_id: uuid.UUID,
+    payload: AdminAchievementUpdateRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+) -> AdminAchievementCatalogueItem:
+    """Toggle badge definition active status with audit logging."""
+    return await gamification_service.admin_update_achievement(
+        db=db,
+        badge_id=badge_id,
+        is_active=payload.is_active,
+        current_user=current_user,
+    )
+
+
+@router.get(
+    "/achievements/{badge_id}/awards",
+    response_model=AdminBadgeAwardsListResponse,
+    summary="Inspect awarded volunteers and evidence for a badge (Admin only)",
+)
+async def admin_list_badge_awards(
+    badge_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+) -> AdminBadgeAwardsListResponse:
+    """List volunteers who earned a specific badge along with evidence metadata."""
+    return await gamification_service.admin_list_badge_awards(
+        db=db,
+        badge_id=badge_id,
+        current_user=current_user,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post(
+    "/achievements/awards/{award_id}/revoke",
+    response_model=AdminBadgeAwardItem,
+    dependencies=[Depends(verify_csrf)],
+    summary="Auditably revoke an erroneous volunteer badge award (Admin only)",
+)
+async def admin_revoke_badge_award(
+    award_id: uuid.UUID,
+    payload: AdminRevokeAwardRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+) -> AdminBadgeAwardItem:
+    """Revoke an award with mandatory reason and immutable audit log."""
+    return await gamification_service.admin_revoke_badge_award(
+        db=db,
+        award_id=award_id,
+        reason=payload.reason,
+        current_user=current_user,
+    )
+
+
+@router.post(
+    "/achievements/evaluate-period",
+    response_model=PeriodEvaluationResponse,
+    dependencies=[Depends(verify_csrf)],
+    summary="Evaluate period-based leaderboard badges for a finalized month or quarter (Admin only)",
+)
+async def admin_evaluate_period_badges(
+    payload: PeriodEvaluationRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+) -> PeriodEvaluationResponse:
+    """Run ranking period evaluation for Top 10 Trailblazer and Impact Champion."""
+    return await gamification_service.admin_evaluate_period_badges(
+        db=db,
+        period_type=payload.period_type,
+        period_key=payload.period_key,
+        current_user=current_user,
     )

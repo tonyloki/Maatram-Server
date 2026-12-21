@@ -16,24 +16,30 @@ from src.models.admin import AuditLog
 from src.models.attendance import AttendanceRecord
 from src.models.communications import CommunicationJob
 from src.models.events import Event, EventRegistration
-from src.models.gamification import PointTransaction, VolunteerAchievement
+from src.models.gamification import AchievementDefinition, PointTransaction, VolunteerAchievement
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
 from src.repositories.event_repo import event_repository
 from src.repositories.gamification_repo import gamification_repository
 from src.schemas.gamification import (
     AchievementDefinitionResponse,
+    AdminAchievementCatalogueItem,
+    AdminAchievementCatalogueResponse,
+    AdminBadgeAwardItem,
+    AdminBadgeAwardsListResponse,
     AttendeeCompletionPreview,
     EventCompletionPreviewResponse,
     EventCompletionResponse,
     GamificationSummaryResponse,
     LeaderboardItemResponse,
     LeaderboardResponse,
+    PeriodEvaluationResponse,
     PointAdjustmentRequest,
     PointLedgerResponse,
     PointTransactionResponse,
     VolunteerAchievementsListResponse,
 )
+from src.services.achievement_engine import BADGE_CATEGORY_ORDER, achievement_engine
 
 
 class GamificationService:
@@ -457,50 +463,9 @@ class GamificationService:
         self, db: AsyncSession, volunteer_profile_id: uuid.UUID
     ) -> int:
         """Evaluate criteria and award eligible achievements to a volunteer."""
-        # Query total lifetime completed events and verified hours
-        stmt = select(
-            func.count(func.distinct(PointTransaction.event_id)),
-            func.coalesce(func.sum(PointTransaction.hours_credited), Decimal("0.00")),
-        ).where(
-            PointTransaction.volunteer_profile_id == volunteer_profile_id,
-            PointTransaction.transaction_type == "EVENT_COMPLETION",
+        return await achievement_engine.evaluate_volunteer(
+            db, volunteer_profile_id, trigger_source="EVENT_COMPLETION"
         )
-        res = await db.execute(stmt)
-        events_count, hours_sum = res.one()
-        total_events = events_count or 0
-        total_hours = Decimal(str(hours_sum or "0.00"))
-
-        # Fetch existing earned achievements
-        existing_stmt = select(VolunteerAchievement.achievement_id).where(
-            VolunteerAchievement.volunteer_profile_id == volunteer_profile_id
-        )
-        existing_res = await db.execute(existing_stmt)
-        earned_ids = set(existing_res.scalars().all())
-
-        # Fetch all active definitions
-        definitions = await gamification_repository.list_active_achievement_definitions(db)
-        awarded_count = 0
-
-        for defn in definitions:
-            if defn.id in earned_ids:
-                continue
-
-            should_award = False
-            if defn.criteria_type == "TOTAL_EVENTS" and total_events >= defn.criteria_threshold:
-                should_award = True
-            elif defn.criteria_type == "TOTAL_HOURS" and total_hours >= defn.criteria_threshold:
-                should_award = True
-
-            if should_award:
-                badge = VolunteerAchievement(
-                    volunteer_profile_id=volunteer_profile_id,
-                    achievement_id=defn.id,
-                    awarded_at=datetime.now(UTC),
-                )
-                db.add(badge)
-                awarded_count += 1
-
-        return awarded_count
 
     async def adjust_points(
         self, db: AsyncSession, data: PointAdjustmentRequest, current_user: User
@@ -726,8 +691,72 @@ class GamificationService:
             net_points=net_points,
         )
 
+    def _build_achievement_response(
+        self,
+        defn: AchievementDefinition,
+        earned_by_def: dict[uuid.UUID, VolunteerAchievement],
+        lifetime_metrics: Any,
+        year_metrics: Any | None,
+        cycle_year: int | None,
+    ) -> AchievementDefinitionResponse:
+        """Build a single badge response respecting lifetime vs period scope and year filtering."""
+        # Lifetime and rolling badges always use lifetime metrics for progress and never disappear across years
+        is_period_scoped = defn.evaluation_scope in ("CALENDAR_YEAR", "MONTH", "QUARTER")
+        metrics_to_use = (
+            year_metrics if (is_period_scoped and year_metrics is not None) else lifetime_metrics
+        )
+        _, current_val, progress_pct, live_evidence = achievement_engine.evaluate_definition(
+            defn, metrics_to_use
+        )
+
+        award = earned_by_def.get(defn.id)
+        is_earned = award is not None
+        # For period-scoped badges with a selected cycle_year, filter display if earned in another year
+        if (
+            is_earned
+            and award is not None
+            and is_period_scoped
+            and cycle_year is not None
+            and award.evaluation_period != "LIFETIME"
+            and not award.evaluation_period.startswith(str(cycle_year))
+        ):
+            is_earned = False
+            award = None
+
+        return AchievementDefinitionResponse(
+            id=defn.id,
+            code=defn.code,
+            title=defn.title,
+            description=defn.description,
+            icon_url=defn.icon_url,
+            category=defn.category,
+            tier=defn.tier,
+            criteria_type=defn.criteria_type,
+            criteria_threshold=defn.criteria_threshold,
+            target_unit=defn.target_unit,
+            evaluation_scope=defn.evaluation_scope,
+            criteria_config=defn.criteria_config or {},
+            sort_order=defn.sort_order,
+            is_active=defn.is_active,
+            is_earned=is_earned,
+            awarded_at=award.awarded_at if award else None,
+            award_id=award.id if award else None,
+            award_status=award.status if award else None,
+            evaluation_period=award.evaluation_period if award else None,
+            achievement_value=award.achievement_value if award else None,
+            current_value=current_val,
+            progress_percent=100.0 if is_earned else progress_pct,
+            evidence_metadata=(
+                (award.evidence_metadata or live_evidence) if award else live_evidence
+            ),
+        )
+
     async def get_my_achievements(
-        self, db: AsyncSession, current_user: User
+        self,
+        db: AsyncSession,
+        current_user: User,
+        cycle_year: int | None = None,
+        category: str | None = None,
     ) -> VolunteerAchievementsListResponse:
         """List all available and earned achievements for the authenticated volunteer."""
         vp_stmt = select(VolunteerProfile).where(VolunteerProfile.user_id == current_user.id)
@@ -737,35 +766,360 @@ class GamificationService:
         if not profile:
             raise NotFoundException("Volunteer profile not found.")
 
-        await gamification_repository.seed_default_achievements_if_empty(db)
+        await achievement_engine.ensure_official_catalogue(db)
+        # Ensure onboarding/event achievements are up to date on read
+        await achievement_engine.evaluate_volunteer(
+            db, profile.id, trigger_source="PROFILE_SYNC"
+        )
 
         all_defs = await gamification_repository.list_active_achievement_definitions(db)
-        earned = await gamification_repository.get_volunteer_achievements(db, profile.id)
-        earned_map = {e.achievement_id: e.awarded_at for e in earned}
+        if category:
+            all_defs = [d for d in all_defs if d.category.lower() == category.strip().lower()]
 
-        items: list[AchievementDefinitionResponse] = []
-        for d in all_defs:
-            is_earned = d.id in earned_map
-            items.append(
-                AchievementDefinitionResponse(
-                    id=d.id,
-                    code=d.code,
-                    title=d.title,
-                    description=d.description,
-                    icon_url=d.icon_url,
-                    category=d.category,
-                    criteria_type=d.criteria_type,
-                    criteria_threshold=d.criteria_threshold,
-                    is_active=d.is_active,
-                    is_earned=is_earned,
-                    awarded_at=earned_map.get(d.id),
-                )
+        earned_rows = await gamification_repository.get_volunteer_achievements(db, profile.id)
+        earned_by_def: dict[uuid.UUID, VolunteerAchievement] = {}
+        for row in earned_rows:
+            if row.achievement_id not in earned_by_def:
+                earned_by_def[row.achievement_id] = row
+
+        lifetime_metrics = await achievement_engine.collect_volunteer_metrics(
+            db, profile.id, cycle_year=None
+        )
+        year_metrics = (
+            await achievement_engine.collect_volunteer_metrics(db, profile.id, cycle_year=cycle_year)
+            if cycle_year is not None
+            else None
+        )
+
+        items = [
+            self._build_achievement_response(
+                d, earned_by_def, lifetime_metrics, year_metrics, cycle_year
             )
+            for d in all_defs
+        ]
+        earned_count = sum(1 for item in items if item.is_earned)
 
         return VolunteerAchievementsListResponse(
             items=items,
-            total_earned=len(earned),
-            total_available=len(all_defs),
+            total_earned=earned_count,
+            total_available=len(items),
+            cycle_year=cycle_year,
+            categories=list(BADGE_CATEGORY_ORDER),
+        )
+
+    async def get_achievement_detail(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        badge_id: uuid.UUID,
+        cycle_year: int | None = None,
+    ) -> AchievementDefinitionResponse:
+        """Retrieve detailed badge definition, progress, and evidence for the authenticated volunteer."""
+        vp_stmt = select(VolunteerProfile).where(VolunteerProfile.user_id == current_user.id)
+        profile = (await db.execute(vp_stmt)).scalar_one_or_none()
+        if not profile:
+            raise NotFoundException("Volunteer profile not found.")
+
+        await achievement_engine.ensure_official_catalogue(db)
+        defn = (
+            await db.execute(
+                select(AchievementDefinition).where(AchievementDefinition.id == badge_id)
+            )
+        ).scalar_one_or_none()
+        if not defn:
+            raise NotFoundException("Badge definition not found.")
+
+        earned_rows = await gamification_repository.get_volunteer_achievements(db, profile.id)
+        earned_by_def = {r.achievement_id: r for r in earned_rows}
+
+        lifetime_metrics = await achievement_engine.collect_volunteer_metrics(
+            db, profile.id, cycle_year=None
+        )
+        year_metrics = (
+            await achievement_engine.collect_volunteer_metrics(db, profile.id, cycle_year=cycle_year)
+            if cycle_year is not None
+            else None
+        )
+        return self._build_achievement_response(
+            defn, earned_by_def, lifetime_metrics, year_metrics, cycle_year
+        )
+
+    # -----------------------------------------------------------------------
+    # Admin Badge Management & Award Audit Operations
+    # -----------------------------------------------------------------------
+
+    async def admin_list_achievements(
+        self, db: AsyncSession, current_user: User
+    ) -> AdminAchievementCatalogueResponse:
+        """List all badge definitions with award counts for administrators."""
+        if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ForbiddenException("Admin access required.")
+
+        await achievement_engine.ensure_official_catalogue(db)
+        defs = list(
+            (
+                await db.execute(
+                    select(AchievementDefinition).order_by(AchievementDefinition.sort_order.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        counts_stmt = (
+            select(VolunteerAchievement.achievement_id, func.count())
+            .where(VolunteerAchievement.status == "EARNED")
+            .group_by(VolunteerAchievement.achievement_id)
+        )
+        counts_map = {row[0]: row[1] for row in (await db.execute(counts_stmt)).all()}
+
+        items = [
+            AdminAchievementCatalogueItem(
+                id=d.id,
+                code=d.code,
+                title=d.title,
+                description=d.description,
+                icon_url=d.icon_url,
+                category=d.category,
+                tier=d.tier,
+                criteria_type=d.criteria_type,
+                criteria_threshold=d.criteria_threshold,
+                target_unit=d.target_unit,
+                evaluation_scope=d.evaluation_scope,
+                criteria_config=d.criteria_config or {},
+                sort_order=d.sort_order,
+                is_active=d.is_active,
+                total_awarded_count=counts_map.get(d.id, 0),
+                created_at=d.created_at,
+                updated_at=d.updated_at,
+            )
+            for d in defs
+        ]
+        return AdminAchievementCatalogueResponse(items=items, total=len(items))
+
+    async def admin_update_achievement(
+        self,
+        db: AsyncSession,
+        badge_id: uuid.UUID,
+        is_active: bool,
+        current_user: User,
+    ) -> AdminAchievementCatalogueItem:
+        """Activate or deactivate a badge definition with audit logging."""
+        if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ForbiddenException("Admin access required.")
+
+        defn = (
+            await db.execute(
+                select(AchievementDefinition).where(AchievementDefinition.id == badge_id)
+            )
+        ).scalar_one_or_none()
+        if not defn:
+            raise NotFoundException("Badge definition not found.")
+
+        old_active = defn.is_active
+        defn.is_active = is_active
+        self._record_audit_log(
+            db=db,
+            actor_id=current_user.id,
+            action="ACHIEVEMENT_DEFINITION_UPDATED",
+            resource_type="ACHIEVEMENT_DEFINITION",
+            resource_id=str(defn.id),
+            old_state={"is_active": old_active},
+            new_state={"is_active": is_active},
+        )
+        await db.commit()
+        await db.refresh(defn)
+
+        cnt = (
+            await db.execute(
+                select(func.count())
+                .select_from(VolunteerAchievement)
+                .where(
+                    VolunteerAchievement.achievement_id == defn.id,
+                    VolunteerAchievement.status == "EARNED",
+                )
+            )
+        ).scalar_one()
+
+        return AdminAchievementCatalogueItem(
+            id=defn.id,
+            code=defn.code,
+            title=defn.title,
+            description=defn.description,
+            icon_url=defn.icon_url,
+            category=defn.category,
+            tier=defn.tier,
+            criteria_type=defn.criteria_type,
+            criteria_threshold=defn.criteria_threshold,
+            target_unit=defn.target_unit,
+            evaluation_scope=defn.evaluation_scope,
+            criteria_config=defn.criteria_config or {},
+            sort_order=defn.sort_order,
+            is_active=defn.is_active,
+            total_awarded_count=cnt,
+            created_at=defn.created_at,
+            updated_at=defn.updated_at,
+        )
+
+    async def admin_list_badge_awards(
+        self,
+        db: AsyncSession,
+        badge_id: uuid.UUID,
+        current_user: User,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> AdminBadgeAwardsListResponse:
+        """Inspect volunteer award history and evidence for a specific badge."""
+        if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ForbiddenException("Admin access required.")
+
+        base_stmt = (
+            select(VolunteerAchievement)
+            .where(VolunteerAchievement.achievement_id == badge_id)
+            .options(
+                selectinload(VolunteerAchievement.volunteer_profile).selectinload(
+                    VolunteerProfile.user
+                ),
+                selectinload(VolunteerAchievement.definition),
+            )
+            .order_by(VolunteerAchievement.awarded_at.desc())
+        )
+        total = (
+            await db.execute(
+                select(func.count())
+                .select_from(VolunteerAchievement)
+                .where(VolunteerAchievement.achievement_id == badge_id)
+            )
+        ).scalar_one()
+        rows = (
+            await db.execute(base_stmt.offset((page - 1) * page_size).limit(page_size))
+        ).scalars().all()
+
+        items = []
+        for row in rows:
+            vp = row.volunteer_profile
+            defn = row.definition
+            items.append(
+                AdminBadgeAwardItem(
+                    award_id=row.id,
+                    volunteer_profile_id=row.volunteer_profile_id,
+                    volunteer_name=f"{vp.first_name} {vp.last_name}".strip() if vp else "Unknown",
+                    volunteer_email=vp.user.email if vp and vp.user else "",
+                    badge_id=row.achievement_id,
+                    badge_code=defn.code if defn else "",
+                    badge_title=defn.title if defn else "",
+                    awarded_at=row.awarded_at,
+                    achievement_value=row.achievement_value,
+                    evaluation_period=row.evaluation_period,
+                    evidence_metadata=row.evidence_metadata or {},
+                    status=row.status,
+                    revoked_at=row.revoked_at,
+                    revocation_reason=row.revocation_reason,
+                )
+            )
+        return AdminBadgeAwardsListResponse(
+            items=items, total=total, page=page, page_size=page_size
+        )
+
+    async def admin_revoke_badge_award(
+        self,
+        db: AsyncSession,
+        award_id: uuid.UUID,
+        reason: str,
+        current_user: User,
+    ) -> AdminBadgeAwardItem:
+        """Auditably revoke an erroneous badge award without deleting history."""
+        if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ForbiddenException("Admin access required.")
+
+        row = (
+            await db.execute(
+                select(VolunteerAchievement)
+                .where(VolunteerAchievement.id == award_id)
+                .options(
+                    selectinload(VolunteerAchievement.volunteer_profile).selectinload(
+                        VolunteerProfile.user
+                    ),
+                    selectinload(VolunteerAchievement.definition),
+                )
+            )
+        ).scalar_one_or_none()
+        if not row:
+            raise NotFoundException("Badge award record not found.")
+        if row.status == "REVOKED":
+            raise DomainException("Badge award has already been revoked.", status_code=400)
+
+        row.status = "REVOKED"
+        row.revoked_at = datetime.now(UTC)
+        row.revoked_by_user_id = current_user.id
+        row.revocation_reason = reason
+
+        self._record_audit_log(
+            db=db,
+            actor_id=current_user.id,
+            action="VOLUNTEER_ACHIEVEMENT_REVOKED",
+            resource_type="VOLUNTEER_ACHIEVEMENT",
+            resource_id=str(row.id),
+            old_state={"status": "EARNED"},
+            new_state={"status": "REVOKED", "reason": reason},
+            reason=reason,
+        )
+        await db.commit()
+        await db.refresh(row)
+
+        vp = row.volunteer_profile
+        defn = row.definition
+        return AdminBadgeAwardItem(
+            award_id=row.id,
+            volunteer_profile_id=row.volunteer_profile_id,
+            volunteer_name=f"{vp.first_name} {vp.last_name}".strip() if vp else "Unknown",
+            volunteer_email=vp.user.email if vp and vp.user else "",
+            badge_id=row.achievement_id,
+            badge_code=defn.code if defn else "",
+            badge_title=defn.title if defn else "",
+            awarded_at=row.awarded_at,
+            achievement_value=row.achievement_value,
+            evaluation_period=row.evaluation_period,
+            evidence_metadata=row.evidence_metadata or {},
+            status=row.status,
+            revoked_at=row.revoked_at,
+            revocation_reason=row.revocation_reason,
+        )
+
+    async def admin_evaluate_period_badges(
+        self,
+        db: AsyncSession,
+        period_type: str,
+        period_key: str | None,
+        current_user: User,
+    ) -> PeriodEvaluationResponse:
+        """Evaluate finalized period leaderboard badges (Top 10 / #1)."""
+        if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ForbiddenException("Admin access required.")
+
+        now = datetime.now(UTC)
+        if not period_key:
+            if period_type == "MONTH":
+                period_key = f"{now.year}-{now.month:02d}"
+            else:
+                q = (now.month - 1) // 3 + 1
+                period_key = f"{now.year}-Q{q}"
+
+        granted = await achievement_engine.evaluate_period_leaderboard_badges(
+            db, period_type=period_type, period_key=period_key
+        )
+        self._record_audit_log(
+            db=db,
+            actor_id=current_user.id,
+            action="ACHIEVEMENT_PERIOD_EVALUATED",
+            resource_type="ACHIEVEMENT_DEFINITION",
+            resource_id=period_key,
+            new_state={"period_type": period_type, "period_key": period_key, "awards_granted": granted},
+        )
+        await db.commit()
+        return PeriodEvaluationResponse(
+            period_type=period_type,
+            period_key=period_key,
+            awards_granted=granted,
         )
 
 

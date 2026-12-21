@@ -47,17 +47,39 @@ class GamificationRepository {
     return null;
   }
 
-  /// Retrieve available and earned achievements/badges
-  Future<VolunteerAchievementsModel?> getAchievements() async {
-    try {
-      final response = await _apiClient.get<Map<String, dynamic>>(
-        '/gamification/achievements/me',
-      );
-      if (response.data != null) {
-        return VolunteerAchievementsModel.fromJson(response.data!);
-      }
-    } catch (_) {
-      return null;
+  /// Retrieve available and earned achievements/badges with optional year filter
+  Future<VolunteerAchievementsModel?> getAchievements({
+    int? cycleYear,
+    String? category,
+  }) async {
+    final params = <String, dynamic>{};
+    if (cycleYear != null) params['cycle_year'] = cycleYear;
+    if (category != null && category.isNotEmpty) params['category'] = category;
+
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      '/gamification/achievements/me',
+      queryParameters: params.isEmpty ? null : params,
+    );
+    if (response.data != null) {
+      return VolunteerAchievementsModel.fromJson(response.data!);
+    }
+    return null;
+  }
+
+  /// Retrieve individual badge detail and qualifying evidence
+  Future<AchievementModel?> getAchievementDetail(
+    String badgeId, {
+    int? cycleYear,
+  }) async {
+    final params = <String, dynamic>{};
+    if (cycleYear != null) params['cycle_year'] = cycleYear;
+
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      '/gamification/achievements/$badgeId',
+      queryParameters: params.isEmpty ? null : params,
+    );
+    if (response.data != null) {
+      return AchievementModel.fromJson(response.data!);
     }
     return null;
   }

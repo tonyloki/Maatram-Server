@@ -3,6 +3,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -146,7 +147,7 @@ class LeaderboardResponse(BaseSchema):
 
 
 class AchievementDefinitionResponse(BaseSchema):
-    """Achievement badge definition and earned status."""
+    """Achievement badge definition, earned status, and dynamic progress."""
 
     id: uuid.UUID
     code: str
@@ -154,11 +155,23 @@ class AchievementDefinitionResponse(BaseSchema):
     description: str
     icon_url: str
     category: str
+    tier: str = "BRONZE"
     criteria_type: str
     criteria_threshold: Decimal
+    target_unit: str = "Count"
+    evaluation_scope: str = "LIFETIME"
+    criteria_config: dict[str, Any] = Field(default_factory=dict)
+    sort_order: int = 0
     is_active: bool
     is_earned: bool = False
     awarded_at: datetime | None = None
+    award_id: uuid.UUID | None = None
+    award_status: str | None = None
+    evaluation_period: str | None = None
+    achievement_value: Decimal | None = None
+    current_value: Decimal = Decimal("0.00")
+    progress_percent: float = 0.0
+    evidence_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class VolunteerAchievementsListResponse(BaseSchema):
@@ -167,3 +180,91 @@ class VolunteerAchievementsListResponse(BaseSchema):
     items: list[AchievementDefinitionResponse]
     total_earned: int
     total_available: int
+    cycle_year: int | None = None
+    categories: list[str] = Field(default_factory=list)
+
+
+class AdminAchievementUpdateRequest(BaseModel):
+    """Admin payload to activate or deactivate a badge definition."""
+
+    is_active: bool
+
+
+class AdminBadgeAwardItem(BaseSchema):
+    """Individual volunteer award record for admin inspection."""
+
+    award_id: uuid.UUID
+    volunteer_profile_id: uuid.UUID
+    volunteer_name: str
+    volunteer_email: str
+    badge_id: uuid.UUID
+    badge_code: str
+    badge_title: str
+    awarded_at: datetime
+    achievement_value: Decimal | None = None
+    evaluation_period: str
+    evidence_metadata: dict[str, Any] = Field(default_factory=dict)
+    status: str
+    revoked_at: datetime | None = None
+    revocation_reason: str | None = None
+
+
+class AdminBadgeAwardsListResponse(BaseSchema):
+    """Paginated award history for a badge definition."""
+
+    items: list[AdminBadgeAwardItem]
+    total: int
+    page: int
+    page_size: int
+
+
+class AdminRevokeAwardRequest(BaseModel):
+    """Audited correction payload to revoke an erroneous badge award."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+class AdminAchievementCatalogueItem(BaseSchema):
+    """Admin view of a badge definition with aggregate award count."""
+
+    id: uuid.UUID
+    code: str
+    title: str
+    description: str
+    icon_url: str
+    category: str
+    tier: str
+    criteria_type: str
+    criteria_threshold: Decimal
+    target_unit: str
+    evaluation_scope: str
+    criteria_config: dict[str, Any] = Field(default_factory=dict)
+    sort_order: int
+    is_active: bool
+    total_awarded_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class AdminAchievementCatalogueResponse(BaseSchema):
+    """Full badge catalogue for administrators."""
+
+    items: list[AdminAchievementCatalogueItem]
+    total: int
+
+
+class PeriodEvaluationRequest(BaseModel):
+    """Trigger periodic ranking/streak evaluation for a specific month or quarter."""
+
+    period_type: str = Field(default="QUARTER", pattern="^(MONTH|QUARTER)$")
+    period_key: str | None = Field(default=None, description="e.g. 2026-Q4 or 2026-12")
+
+
+class PeriodEvaluationResponse(BaseSchema):
+    """Summary of periodic achievement evaluation run."""
+
+    period_type: str
+    period_key: str
+    awards_granted: int

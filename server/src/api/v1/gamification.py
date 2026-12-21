@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import get_current_user, get_db, require_role, verify_csrf
 from src.models.users import User
 from src.schemas.gamification import (
+    AchievementDefinitionResponse,
     EventCompletionPreviewResponse,
     EventCompletionResponse,
     GamificationSummaryResponse,
@@ -301,9 +302,33 @@ async def get_corporate_leaderboard(
 async def get_my_achievements(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
+    cycle_year: Annotated[int | None, Query(description="Filter annual progress/awards by year")] = None,
+    category: Annotated[str | None, Query(description="Filter by badge category")] = None,
 ) -> VolunteerAchievementsListResponse:
-    """List all available badges and earned achievements for authenticated volunteer."""
+    """List all available badges, live progress, and earned achievements for authenticated volunteer."""
     return await gamification_service.get_my_achievements(
         db=db,
         current_user=current_user,
+        cycle_year=cycle_year,
+        category=category,
+    )
+
+
+@router.get(
+    "/gamification/achievements/{badge_id}",
+    response_model=AchievementDefinitionResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_my_achievement_detail(
+    badge_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    cycle_year: Annotated[int | None, Query(description="Filter progress by year")] = None,
+) -> AchievementDefinitionResponse:
+    """Retrieve individual badge details, progress, and qualifying evidence."""
+    return await gamification_service.get_achievement_detail(
+        db=db,
+        current_user=current_user,
+        badge_id=badge_id,
+        cycle_year=cycle_year,
     )

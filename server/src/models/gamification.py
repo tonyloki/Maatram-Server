@@ -3,6 +3,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -19,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.models.base import Base, UUIDPrimaryKeyMixin, utc_now
+from src.models.base import Base, CompatibleJSONB, UUIDPrimaryKeyMixin, utc_now
 
 
 class PointTransaction(Base, UUIDPrimaryKeyMixin):
@@ -96,18 +97,40 @@ class AchievementDefinition(Base, UUIDPrimaryKeyMixin):
     title: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     icon_url: Mapped[str] = mapped_column(String(255), nullable=False)
-    category: Mapped[str] = mapped_column(String(50), nullable=False)
+    category: Mapped[str] = mapped_column(String(80), nullable=False)
+    tier: Mapped[str] = mapped_column(String(20), default="BRONZE", nullable=False)
     criteria_type: Mapped[str] = mapped_column(String(50), nullable=False)
     criteria_threshold: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
+    target_unit: Mapped[str] = mapped_column(String(50), default="Count", nullable=False)
+    evaluation_scope: Mapped[str] = mapped_column(
+        String(30), default="LIFETIME", nullable=False
+    )
+    criteria_config: Mapped[dict[str, Any]] = mapped_column(
+        CompatibleJSONB, default=dict, nullable=False
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
 
     __table_args__ = (
         CheckConstraint(
-            "criteria_type IN ('TOTAL_HOURS', 'TOTAL_EVENTS', 'CATEGORY_EVENTS', 'STREAK')",
+            "criteria_type IN ('ONBOARDING_APPROVED', 'FIRST_EVENT', 'TOTAL_HOURS', 'TOTAL_EVENTS', "
+            "'TOTAL_POINTS', 'LEADERBOARD_RANK', 'STREAK_MONTHS', 'CATEGORY_EVENTS', "
+            "'EVENT_DIVERSITY', 'EARLY_REGISTRATION', 'ORGANIZATION_VOLUNTEERING', 'STREAK')",
             name="chk_achievements_criteria_type",
+        ),
+        CheckConstraint(
+            "tier IN ('STARTER', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM')",
+            name="chk_achievements_tier",
+        ),
+        CheckConstraint(
+            "evaluation_scope IN ('LIFETIME', 'CALENDAR_YEAR', 'MONTH', 'QUARTER', 'ROLLING_PERIOD')",
+            name="chk_achievements_scope",
         ),
     )
 
@@ -117,7 +140,7 @@ class AchievementDefinition(Base, UUIDPrimaryKeyMixin):
 
 
 class VolunteerAchievement(Base, UUIDPrimaryKeyMixin):
-    """Badges earned by volunteers."""
+    """Badges earned by volunteers with persistent evidence and audit metadata."""
 
     __tablename__ = "volunteer_achievements"
 
@@ -135,9 +158,33 @@ class VolunteerAchievement(Base, UUIDPrimaryKeyMixin):
     awarded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
+    achievement_value: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    evaluation_period: Mapped[str] = mapped_column(
+        String(30), default="LIFETIME", nullable=False
+    )
+    evidence_metadata: Mapped[dict[str, Any]] = mapped_column(
+        CompatibleJSONB, default=dict, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(20), default="EARNED", nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("volunteer_profile_id", "achievement_id", name="uq_volunteer_achievement"),
+        UniqueConstraint(
+            "volunteer_profile_id",
+            "achievement_id",
+            "evaluation_period",
+            name="uq_volunteer_achievement_period",
+        ),
+        CheckConstraint(
+            "status IN ('EARNED', 'REVOKED')",
+            name="chk_volunteer_achievements_status",
+        ),
     )
 
     volunteer_profile: Mapped["VolunteerProfile"] = relationship(
@@ -146,6 +193,7 @@ class VolunteerAchievement(Base, UUIDPrimaryKeyMixin):
     definition: Mapped["AchievementDefinition"] = relationship(
         "AchievementDefinition", back_populates="awarded_achievements"
     )
+    revoked_by: Mapped["User | None"] = relationship("User", foreign_keys=[revoked_by_user_id])
 
 
 from src.models.events import Event  # noqa: E402

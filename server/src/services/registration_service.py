@@ -299,6 +299,13 @@ class RegistrationService:
                 new_state={"status": initial_status, "event_id": str(event.id)},
             )
 
+            # Evaluate early registration achievement (Early Bird)
+            from src.services.achievement_engine import achievement_engine
+
+            await achievement_engine.evaluate_volunteer(
+                db, volunteer.id, trigger_source="EVENT_REGISTRATION"
+            )
+
             await db.commit()
             reloaded = await registration_repository.get_by_id(db, reg.id)
             assert reloaded is not None
