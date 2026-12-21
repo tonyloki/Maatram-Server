@@ -33,7 +33,8 @@
 
 ---
 
-## 3. Maatram Scorecard (0–5 Scale)
+## 3. Maatram Internal Assessment Scorecard (0–5 Scale)
+> *Note: The scores below represent an **internal engineering assessment** based on code inspection and test execution, not an external industry certification.*
 
 | Dimension | Score | Status | Evidence & Rationale |
 | :--- | :---: | :--- | :--- |

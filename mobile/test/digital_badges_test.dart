@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:maatram_mobile/core/models/achievement_model.dart';
 import 'package:maatram_mobile/features/gamification/data/gamification_repository.dart';
+import 'package:maatram_mobile/features/gamification/presentation/achievement_detail_screen.dart';
 import 'package:maatram_mobile/features/gamification/presentation/achievements_screen.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -147,6 +149,52 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Unable to load achievements right now.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Deep link /achievements/:id renders badge details and handles invalid badge ID',
+      (WidgetTester tester) async {
+    final mockRepo = MockGamificationRepository();
+    final sampleBadge = _build19BadgesModel().items.first;
+    when(() => mockRepo.getAchievementDetail('bdg-01-uuid'))
+        .thenAnswer((_) async => sampleBadge);
+    when(() => mockRepo.getAchievementDetail('invalid-id'))
+        .thenAnswer((_) async => null);
+
+    final router = GoRouter(
+      initialLocation: '/achievements/bdg-01-uuid',
+      routes: [
+        GoRoute(
+          path: '/achievements',
+          builder: (_, __) => const AchievementsScreen(),
+        ),
+        GoRoute(
+          path: '/achievements/:id',
+          builder: (_, state) => AchievementDetailScreen(
+              badgeId: state.pathParameters['id'] ?? ''),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          gamificationRepositoryProvider.overrideWithValue(mockRepo),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Badge Details'), findsOneWidget);
+    expect(find.text('First Spark'), findsOneWidget);
+    expect(find.text('Unlocked'), findsOneWidget);
+
+    // Navigate to invalid badge ID -> error state
+    router.go('/achievements/invalid-id');
+    await tester.pumpAndSettle();
+    expect(find.text('Badge not found.'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
   });
 }

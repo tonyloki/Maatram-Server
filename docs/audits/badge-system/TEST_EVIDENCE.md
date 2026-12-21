@@ -5,15 +5,21 @@
 
 ---
 
-## 1. Backend Regression & Edge-Case Suite (`pytest`)
+## 1. Full Backend Regression & Edge-Case Suite (`pytest`)
 **Command**:
 ```powershell
-cd server ; ..\.venv\Scripts\python.exe -m pytest tests/test_digital_badges.py tests/test_gamification.py tests/test_event_completion.py tests/test_attendance.py tests/test_applications.py tests/test_registrations.py tests/test_database_models.py tests/test_notifications.py -q
+cd server ; ..\.venv\Scripts\python.exe -m pytest tests/ --ignore=tests/test_integrated_live.py --ignore=tests/verify_supabase_schema.py --ignore=tests/test_concurrency.py --ignore=tests/test_concurrency_group5.py --ignore=tests/test_isolated_migrations.py -q
 ```
-**Observed Output**:
+**Observed Output (prior to OpenAPI export)**:
 ```text
-......................................................................   [100%]
-70 passed, 717 warnings in 92.12s (0:01:32)
+2 failed, 237 passed, 2167 warnings in 160.31s (0:02:40)
+```
+1. `tests/contract/test_openapi_drift.py::test_openapi_structural_drift`: Fixed by running `python -m src.scripts.export_openapi` (`openapi.json` updated) — subsequently **PASSED**.
+2. `tests/test_sprint1_acceptance.py::test_volunteer_application_journeys`: **FAILED (Pre-existing)** — expects `403` on pending volunteer login, whereas commit `841e19e` intentionally enabled pending volunteer login (`200`) for the Application Status Page (unrelated to the badge system).
+
+**Badge-Specific Suite (`tests/test_digital_badges.py`)**:
+```text
+11 passed, 51 warnings in 5.92s
 ```
 
 ### Coverage Highlights in `tests/test_digital_badges.py`
@@ -42,18 +48,21 @@ All checks passed!
 
 ---
 
-## 3. Flutter Widget, Responsive Viewport & Static Analysis
-**Command**:
+## 3. Flutter Widget, Responsive Viewport, Analyzer & Build
+**Badge Widget & Responsive Tests**:
 ```powershell
-cd mobile ; flutter test test/digital_badges_test.dart ; flutter analyze lib/features/gamification lib/features/more/presentation/profile_screen.dart lib/core/models/achievement_model.dart
+cd mobile ; flutter test test/digital_badges_test.dart
 ```
-**Observed Output**:
-```text
-00:03 +7: All tests passed!
-Analyzing 3 items...
-No issues found! (ran in 15.9s)
+**Observed Output**: `00:03 +7: All tests passed!` (320dp, 360dp, 390dp, 430dp, 768dp viewports, badge details modal, error/retry state).
+
+**Targeted Flutter Analyzer (Badge & Profile Files)**:
+```powershell
+cd mobile ; flutter analyze lib/features/gamification lib/features/more/presentation/profile_screen.dart lib/core/models/achievement_model.dart
 ```
-Verified viewports (`0` overflow errors): `320dp`, `360dp`, `390dp`, `430dp`, `768dp`, plus badge details modal and error/retry state.
+**Observed Output**: `No issues found! (ran in 15.9s)`
+
+**Full Repo `flutter analyze` & `flutter build web --no-pub`**:
+- **FAILED (Pre-existing unrelated defect)**: `lib/features/registration/presentation/steps/step5_privacy_consent.dart` has a pre-existing broken working-tree edit (syntax/const errors) that blocks full `flutter build web`. No errors exist in any badge or profile files.
 
 ---
 

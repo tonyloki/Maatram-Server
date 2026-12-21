@@ -6,10 +6,21 @@
 
 ---
 
-## 1. Executive Summary
+## 1. Executive Summary & Acceptance Decision
+**Acceptance Decision**: **PASS WITH LIMITATIONS**
+
 An independent engineering audit and functional verification of the Maatram 19-badge Digital Achievement System was conducted across backend services, PostgreSQL schema & migrations, FastAPI endpoints, Flutter mobile UI, and industry benchmarks (LeetCode, GitHub, Stack Overflow, Duolingo, Open Badges 3.0).
 
-Five concrete defects discovered during the audit (missing unlock notifications, `Early Bird` using `Event.created_at` instead of publication timestamp, `First Spark` not checking `VolunteerApplication.status`, UTC vs `Asia/Kolkata` streak month boundaries, and concurrent savepoint safety) were fixed and verified via 70 passing backend tests and 7 passing Flutter tests.
+Additional audit hardening applied in this pass:
+- Fixed `_period_date_range()` in `achievement_engine.py` to use `Asia/Kolkata` (`_get_tz("Asia/Kolkata")`) calendar boundaries instead of UTC.
+- Added a period-finalization guard (`PERIOD_NOT_FINALIZED`, HTTP 400) in `gamification_service.admin_evaluate_period_badges()` so unfinished months/quarters cannot be prematurely awarded.
+- Verified the complete 6-step award & revocation lifecycle (`earn -> re-evaluate -> revoke -> re-evaluate stays REVOKED -> later period earn -> history preserved`).
+
+**Key Limitations Preventing Unconditional PASS**:
+1. **No Admin Web UI in Repository**: `web/` was deleted in the working tree prior to this session, and `mobile/` restricts `ADMIN`/`SUPER_ADMIN` logins. Admin badge operations (toggle, award inspection, revocation, period evaluation) are currently **API-only**.
+2. **Manual Period Evaluation**: `BDG-10` (Quarterly Top 10) and `BDG-11` (Monthly #1) are **not** automatically scheduled via a background cron/worker in `server/src/main.py`; they require an authorized admin call to `POST /api/v1/admin/achievements/evaluate-period` after the period ends.
+3. **Pre-existing Web Build Blocker**: `flutter build web` failed in `mobile/lib/features/registration/presentation/steps/step5_privacy_consent.dart` due to a pre-existing broken working-tree edit unrelated to the badge system.
+4. **Live FCM Push Not Externally Verified**: In-app `Notification` persistence is verified in tests, while live FCM push delivery depends on runtime Firebase credentials (`fcm_client`).
 
 ---
 

@@ -2,10 +2,10 @@
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -14,8 +14,10 @@ from sqlalchemy.orm import selectinload
 
 from src.core.logging import get_logger
 from src.models.admin import AuditLog
+from src.models.communications import CommunicationJob
 from src.models.events import Event, EventRegistration
 from src.models.gamification import AchievementDefinition, PointTransaction, VolunteerAchievement
+from src.models.notifications import DeviceToken
 from src.models.volunteers import VolunteerProfile
 from src.services.notification_service import notification_service
 
@@ -366,21 +368,41 @@ def _compute_max_consecutive_months(year_months: list[tuple[int, int]]) -> int:
     return best
 
 
+def _get_tz(tz_name: str | None) -> Any:
+    """Resolve IANA timezone with deterministic IST fallback when tzdata is absent on Windows."""
+    name = tz_name or "Asia/Kolkata"
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, Exception):
+        if name == "Asia/Kolkata":
+            return timezone(timedelta(hours=5, minutes=30))
+        return UTC
+
+
 def _period_date_range(period_type: str, period_key: str) -> tuple[datetime, datetime]:
-    """Resolve UTC start (inclusive) and end (exclusive) for YYYY-MM or YYYY-Qn."""
+    """Resolve UTC start (inclusive) and end (exclusive) for Asia/Kolkata YYYY-MM or YYYY-Qn."""
+    ist = _get_tz("Asia/Kolkata")
     if period_type == "MONTH":
         year_s, month_s = period_key.split("-")
         year, month = int(year_s), int(month_s)
-        start = datetime(year, month, 1, tzinfo=UTC)
-        end = datetime(year + 1, 1, 1, tzinfo=UTC) if month == 12 else datetime(year, month + 1, 1, tzinfo=UTC)
+        start = datetime(year, month, 1, tzinfo=ist).astimezone(UTC)
+        end = (
+            datetime(year + 1, 1, 1, tzinfo=ist)
+            if month == 12
+            else datetime(year, month + 1, 1, tzinfo=ist)
+        ).astimezone(UTC)
         return start, end
     # QUARTER: YYYY-Q1 .. YYYY-Q4
     year_s, q_s = period_key.split("-Q")
     year, quarter = int(year_s), int(q_s)
     start_month = (quarter - 1) * 3 + 1
-    start = datetime(year, start_month, 1, tzinfo=UTC)
+    start = datetime(year, start_month, 1, tzinfo=ist).astimezone(UTC)
     end_month = start_month + 3
-    end = datetime(year + 1, 1, 1, tzinfo=UTC) if end_month > 12 else datetime(year, end_month, 1, tzinfo=UTC)
+    end = (
+        datetime(year + 1, 1, 1, tzinfo=ist)
+        if end_month > 12
+        else datetime(year, end_month, 1, tzinfo=ist)
+    ).astimezone(UTC)
     return start, end
 
 
@@ -529,10 +551,7 @@ class AchievementEngine:
             cat_counts[cat] = cat_counts.get(cat, 0) + 1
             if start_dt:
                 aware_dt = start_dt.replace(tzinfo=UTC) if start_dt.tzinfo is None else start_dt
-                try:
-                    local_dt = aware_dt.astimezone(ZoneInfo(ev_tz or "Asia/Kolkata"))
-                except Exception:
-                    local_dt = aware_dt
+                local_dt = aware_dt.astimezone(_get_tz(ev_tz))
                 year_months.append((local_dt.year, local_dt.month))
 
         max_streak = _compute_max_consecutive_months(year_months)
@@ -716,21 +735,64 @@ class AchievementEngine:
         db: AsyncSession,
         user_id: uuid.UUID | None,
         defn: AchievementDefinition,
+        evaluation_period: str = "LIFETIME",
     ) -> None:
-        """Create an in-app notification for a newly unlocked badge without failing the award."""
+        """Persist in-app notification and transactional outbox PUSH jobs without failing the award."""
         if user_id is None:
             return
+        title = f"Badge Unlocked: {defn.title}"
+        message = f"Congratulations! You earned the {defn.tier.title()} badge '{defn.title}'."
+        action_url = f"/achievements/{defn.id}"
         try:
             async with db.begin_nested():
                 await notification_service.create_in_app_notification(
                     db=db,
                     user_id=user_id,
-                    title=f"Badge Unlocked: {defn.title}",
-                    message=f"Congratulations! You earned the {defn.tier.title()} badge '{defn.title}'.",
+                    title=title,
+                    message=message,
                     type="ACHIEVEMENT_UNLOCKED",
-                    action_url=f"/achievements/{defn.id}",
-                    dispatch_push=True,
+                    action_url=action_url,
+                    dispatch_push=False,
                 )
+
+                # Enqueue transactional outbox PUSH jobs for active device tokens
+                tokens = (
+                    await db.execute(
+                        select(DeviceToken.fcm_token).where(
+                            DeviceToken.user_id == user_id,
+                            DeviceToken.is_active.is_(True),
+                        )
+                    )
+                ).scalars().all()
+                for fcm_token in tokens:
+                    idem_key = f"badge_push_{defn.id}_{user_id}_{evaluation_period}_{fcm_token[:24]}"
+                    exists = (
+                        await db.execute(
+                            select(CommunicationJob.id).where(
+                                CommunicationJob.idempotency_key == idem_key
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if exists is None:
+                        db.add(
+                            CommunicationJob(
+                                channel="PUSH",
+                                recipient=fcm_token,
+                                template_name="ACHIEVEMENT_UNLOCKED",
+                                payload={
+                                    "title": title,
+                                    "body": message,
+                                    "data": {
+                                        "type": "ACHIEVEMENT_UNLOCKED",
+                                        "action_url": action_url,
+                                        "badge_id": str(defn.id),
+                                        "badge_code": defn.code,
+                                    },
+                                },
+                                idempotency_key=idem_key,
+                                status="PENDING",
+                            )
+                        )
         except Exception as exc:
             logger.warning("Failed to dispatch achievement notification for %s: %s", defn.code, exc)
 
@@ -816,7 +878,11 @@ class AchievementEngine:
             )
             .group_by(PointTransaction.volunteer_profile_id)
             .having(func.sum(PointTransaction.total_points) > Decimal("0.00"))
-            .order_by(func.sum(PointTransaction.total_points).desc(), func.min(PointTransaction.created_at))
+            .order_by(
+                func.sum(PointTransaction.total_points).desc(),
+                func.min(PointTransaction.created_at).asc(),
+                PointTransaction.volunteer_profile_id.asc(),
+            )
         )
         ranked_rows = (await db.execute(rank_stmt)).all()
         if not ranked_rows:
@@ -877,7 +943,9 @@ class AchievementEngine:
                         db.add(badge)
                         await db.flush()
                     awards_granted += 1
-                    await self._notify_badge_unlocked(db, vp_user_map.get(vp_id), defn)
+                    await self._notify_badge_unlocked(
+                        db, vp_user_map.get(vp_id), defn, evaluation_period=period_key
+                    )
                 except IntegrityError:
                     continue
 

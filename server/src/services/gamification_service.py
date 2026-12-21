@@ -366,16 +366,17 @@ class GamificationService:
                 total_awarded += 1
                 total_points += tot_pts
                 total_hours += hrs
-
-                # Evaluate and award achievements
-                earned_now = await self._evaluate_volunteer_achievements(
-                    db, reg.volunteer_profile_id
-                )
-                achievements_count += earned_now
                 awarded_volunteers.append((reg, tot_pts, hrs))
 
-        # Flush transactions so point totals and leaderboard ranks are immediately queryable
+        # Flush point transactions so totals and leaderboard ranks are immediately queryable
         await db.flush()
+
+        # Evaluate and award achievements AFTER point transactions are flushed
+        for reg, _tot_pts, _hrs in awarded_volunteers:
+            earned_now = await self._evaluate_volunteer_achievements(
+                db, reg.volunteer_profile_id
+            )
+            achievements_count += earned_now
 
         # 2. Enqueue thank-you email outbox jobs with updated hours, points, and accurate ranks
         for reg, tot_pts, hrs in awarded_volunteers:
@@ -512,6 +513,8 @@ class GamificationService:
             },
             reason=data.reason,
         )
+        await db.flush()
+        await self._evaluate_volunteer_achievements(db, data.volunteer_profile_id)
         await db.commit()
         await db.refresh(tx)
 
@@ -1103,6 +1106,16 @@ class GamificationService:
             else:
                 q = (now.month - 1) // 3 + 1
                 period_key = f"{now.year}-Q{q}"
+
+        from src.services.achievement_engine import _period_date_range
+
+        _start_dt, end_dt = _period_date_range(period_type, period_key)
+        if now < end_dt:
+            raise DomainException(
+                f"Period '{period_key}' has not finalized yet; rankings can only be awarded after {end_dt.isoformat()}.",
+                status_code=400,
+                code="PERIOD_NOT_FINALIZED",
+            )
 
         granted = await achievement_engine.evaluate_period_leaderboard_badges(
             db, period_type=period_type, period_key=period_key

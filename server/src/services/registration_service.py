@@ -253,6 +253,11 @@ class RegistrationService:
                         old_state={"status": "WITHDRAWN"},
                         new_state={"status": new_status},
                     )
+                    from src.services.achievement_engine import achievement_engine
+
+                    await achievement_engine.evaluate_volunteer(
+                        db, volunteer.id, trigger_source="EVENT_REGISTRATION_REACTIVATED"
+                    )
                     await db.commit()
                     # Reload with relations
                     reloaded = await registration_repository.get_by_id(db, existing.id)

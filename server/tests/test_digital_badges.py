@@ -699,3 +699,116 @@ async def test_api_security_and_deactivation_preserves_existing_awards(
     ).scalar_one_or_none()
     assert existing_award is not None
     assert existing_award.status == "EARNED"
+
+
+@pytest.mark.asyncio
+async def test_award_lifecycle_revocation_no_reaward_and_later_period_qualify(
+    client: AsyncClient, async_db: AsyncSession
+) -> None:
+    """Verify full 6-step lifecycle: earn -> re-eval -> revoke -> re-eval (stays revoked) -> later period earn -> history."""
+    admin, _ = await _seed_volunteer(async_db, role="ADMIN", status="APPROVED", college_name=None)
+    vol_user, vp = await _seed_volunteer(async_db, status="APPROVED")
+
+    # 1. Qualify & earn in 2026-Q1 and 2026-Q2 (both finalized relative to 2026-12-21)
+    await _create_completed_event_tx(
+        async_db,
+        creator_id=admin.id,
+        vp_id=vp.id,
+        category="BGV",
+        start_time=datetime(2026, 2, 10, 10, 0, tzinfo=UTC),
+        hours=Decimal("4.00"),
+        points=Decimal("80.00"),
+    )
+    await _create_completed_event_tx(
+        async_db,
+        creator_id=admin.id,
+        vp_id=vp.id,
+        category="BGV",
+        start_time=datetime(2026, 5, 10, 10, 0, tzinfo=UTC),
+        hours=Decimal("4.00"),
+        points=Decimal("80.00"),
+    )
+
+    admin_token = await _login(client, admin.email)
+
+    # Evaluate Q1 -> earns BDG-10 for 2026-Q1
+    r1 = await client.post(
+        "/api/v1/admin/achievements/evaluate-period",
+        json={"period_type": "QUARTER", "period_key": "2026-Q1"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["awards_granted"] == 1
+
+    # 2. Re-evaluate without changes -> 0 duplicates
+    r2 = await client.post(
+        "/api/v1/admin/achievements/evaluate-period",
+        json={"period_type": "QUARTER", "period_key": "2026-Q1"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["awards_granted"] == 0
+
+    # 3. Revoke the 2026-Q1 award
+    q1_award = (
+        await async_db.execute(
+            select(VolunteerAchievement)
+            .join(AchievementDefinition)
+            .where(
+                VolunteerAchievement.volunteer_profile_id == vp.id,
+                AchievementDefinition.code == "BDG-10",
+                VolunteerAchievement.evaluation_period == "2026-Q1",
+            )
+        )
+    ).scalar_one()
+
+    rev = await client.post(
+        f"/api/v1/admin/achievements/awards/{q1_award.id}/revoke",
+        json={"reason": "Audit test revocation for Q1"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert rev.status_code == 200
+    assert rev.json()["status"] == "REVOKED"
+
+    # 4. Re-evaluate Q1 while still qualified -> stays REVOKED (0 new awards)
+    r3 = await client.post(
+        "/api/v1/admin/achievements/evaluate-period",
+        json={"period_type": "QUARTER", "period_key": "2026-Q1"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["awards_granted"] == 0
+
+    # 5. Legitimately qualify again in later period 2026-Q2 -> earns new award for 2026-Q2
+    r4 = await client.post(
+        "/api/v1/admin/achievements/evaluate-period",
+        json={"period_type": "QUARTER", "period_key": "2026-Q2"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r4.status_code == 200
+    assert r4.json()["awards_granted"] == 1
+
+    # 6. Historical records preserve both 2026-Q1 (REVOKED) and 2026-Q2 (EARNED)
+    hist_rows = (
+        await async_db.execute(
+            select(VolunteerAchievement.evaluation_period, VolunteerAchievement.status)
+            .join(AchievementDefinition)
+            .where(
+                VolunteerAchievement.volunteer_profile_id == vp.id,
+                AchievementDefinition.code == "BDG-10",
+            )
+            .order_by(VolunteerAchievement.evaluation_period.asc())
+        )
+    ).all()
+    assert [(r[0], r[1]) for r in hist_rows] == [
+        ("2026-Q1", "REVOKED"),
+        ("2026-Q2", "EARNED"),
+    ]
+
+    # Unfinalized future/current period cannot be evaluated prematurely
+    future_res = await client.post(
+        "/api/v1/admin/achievements/evaluate-period",
+        json={"period_type": "QUARTER", "period_key": "2026-Q4"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert future_res.status_code == 400

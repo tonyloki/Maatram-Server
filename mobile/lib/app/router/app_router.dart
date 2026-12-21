@@ -16,6 +16,7 @@ import '../../features/events/presentation/event_details_screen.dart';
 import '../../features/events/presentation/event_registration_screen.dart';
 import '../../features/events/presentation/events_screen.dart';
 import '../../features/events/presentation/my_activity_screen.dart';
+import '../../features/gamification/presentation/achievement_detail_screen.dart';
 import '../../features/gamification/presentation/achievements_screen.dart';
 import '../../features/gamification/presentation/points_history_screen.dart';
 import '../../features/gamification/presentation/points_overview_screen.dart';
@@ -338,6 +339,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: RouteNames.achievements,
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) => const AchievementsScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.achievementDetailsPath,
+        name: RouteNames.achievementDetails,
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return AchievementDetailScreen(badgeId: id);
+        },
       ),
       GoRoute(
         path: RouteNames.privacyPath,
