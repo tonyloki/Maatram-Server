@@ -677,3 +677,202 @@ async def test_e2e_badge_unlock_enqueues_outbox_push_and_retries_transient_failu
         )
     ).scalars().all()
     assert len(logs) == initial_job_count
+
+
+@pytest.mark.asyncio
+async def test_e2e_badge_push_idempotency_key_handles_shared_24_char_prefix(
+    async_db: AsyncSession,
+) -> None:
+    """Two distinct FCM tokens sharing the first 24 characters must each get a PUSH job."""
+    admin, _, _ = await _create_user_and_profile(
+        async_db, role="ADMIN", status="APPROVED", college_name=None
+    )
+    vol_user, vp, _ = await _create_user_and_profile(async_db, status="APPROVED")
+    shared_prefix = f"shared-24ch-{uuid.uuid4().hex[:12]}"
+    assert len(shared_prefix) == 24
+    tok_a = f"{shared_prefix}-device-alpha"
+    tok_b = f"{shared_prefix}-device-beta"
+    async_db.add_all(
+        [
+            DeviceToken(
+                user_id=vol_user.id,
+                fcm_token=tok_a,
+                device_platform="ANDROID",
+                is_active=True,
+            ),
+            DeviceToken(
+                user_id=vol_user.id,
+                fcm_token=tok_b,
+                device_platform="IOS",
+                is_active=True,
+            ),
+        ]
+    )
+    await async_db.commit()
+
+    await _run_real_event_completion(
+        async_db,
+        admin=admin,
+        vp_ids=[vp.id],
+        category="BGV",
+        start_time=datetime(2026, 4, 15, 9, 0, tzinfo=UTC),
+        duration_minutes=60,
+    )
+
+    jobs = (
+        await async_db.execute(
+            select(CommunicationJob).where(
+                CommunicationJob.recipient.in_([tok_a, tok_b]),
+                CommunicationJob.channel == "PUSH",
+                CommunicationJob.template_name == "ACHIEVEMENT_UNLOCKED",
+            )
+        )
+    ).scalars().all()
+    bdg02_recipients = {j.recipient for j in jobs if j.payload["data"]["badge_code"] == "BDG-02"}
+    assert bdg02_recipients == {tok_a, tok_b}
+    assert len({j.idempotency_key for j in jobs}) == len(jobs)
+
+
+@pytest.mark.asyncio
+async def test_e2e_outbox_permanent_fcm_token_error_dead_letters_without_retry(
+    async_db: AsyncSession,
+) -> None:
+    """Permanent token_invalid=True deactivates DeviceToken and immediately DEAD_LETTERs job."""
+    admin, _, _ = await _create_user_and_profile(
+        async_db, role="ADMIN", status="APPROVED", college_name=None
+    )
+    vol_user, vp, _ = await _create_user_and_profile(async_db, status="APPROVED")
+    fcm_tok = f"fcm-perm-{uuid.uuid4().hex[:16]}"
+    token = DeviceToken(
+        user_id=vol_user.id,
+        fcm_token=fcm_tok,
+        device_platform="ANDROID",
+        is_active=True,
+    )
+    async_db.add(token)
+    await async_db.commit()
+
+    await _run_real_event_completion(
+        async_db,
+        admin=admin,
+        vp_ids=[vp.id],
+        category="BGV",
+        start_time=datetime(2026, 4, 16, 9, 0, tzinfo=UTC),
+        duration_minutes=60,
+    )
+
+    jobs = (
+        await async_db.execute(
+            select(CommunicationJob).where(
+                CommunicationJob.recipient == fcm_tok,
+                CommunicationJob.channel == "PUSH",
+            )
+        )
+    ).scalars().all()
+    assert len(jobs) >= 1
+
+    with patch.object(
+        outbox_worker.push_client,
+        "send_push_notification",
+        new=AsyncMock(
+            return_value=SimpleNamespace(
+                success=False,
+                message_id=None,
+                error_message="Requested entity was not found.",
+                token_invalid=True,
+            )
+        ),
+    ) as mock_send:
+        await outbox_worker.process_batch(async_db, batch_size=20)
+        assert mock_send.call_count == len(jobs)
+
+    await async_db.refresh(token)
+    assert token.is_active is False
+
+    for j in jobs:
+        await async_db.refresh(j)
+        assert j.status == "DEAD_LETTER"
+        assert j.attempts == 1
+        assert j.last_error is not None
+        assert "Permanent FCM token error" in j.last_error
+        j.scheduled_at = datetime.now(UTC) - timedelta(seconds=10)
+    await async_db.commit()
+
+    # Subsequent batch must NOT retry dead-lettered permanent failure jobs
+    with patch.object(
+        outbox_worker.push_client,
+        "send_push_notification",
+        new=AsyncMock(return_value=SimpleNamespace(success=True, message_id="never")),
+    ) as mock_send_2:
+        processed_again = await outbox_worker.process_batch(async_db, batch_size=20)
+        assert processed_again == 0
+        assert mock_send_2.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_e2e_outbox_transient_error_backoff_and_retry_exhaustion_dead_letter(
+    async_db: AsyncSession,
+) -> None:
+    """Transient FCM errors use exponential backoff and transition to DEAD_LETTER after exhaustion."""
+    admin, _, _ = await _create_user_and_profile(
+        async_db, role="ADMIN", status="APPROVED", college_name=None
+    )
+    vol_user, vp, _ = await _create_user_and_profile(async_db, status="APPROVED")
+    fcm_tok = f"fcm-exh-{uuid.uuid4().hex[:16]}"
+    token = DeviceToken(
+        user_id=vol_user.id,
+        fcm_token=fcm_tok,
+        device_platform="ANDROID",
+        is_active=True,
+    )
+    async_db.add(token)
+    await async_db.commit()
+
+    await _run_real_event_completion(
+        async_db,
+        admin=admin,
+        vp_ids=[vp.id],
+        category="BGV",
+        start_time=datetime(2026, 4, 17, 9, 0, tzinfo=UTC),
+        duration_minutes=60,
+    )
+
+    jobs = (
+        await async_db.execute(
+            select(CommunicationJob).where(
+                CommunicationJob.recipient == fcm_tok,
+                CommunicationJob.channel == "PUSH",
+            )
+        )
+    ).scalars().all()
+    job = jobs[0]
+
+    with patch.object(
+        outbox_worker.push_client,
+        "send_push_notification",
+        new=AsyncMock(
+            return_value=SimpleNamespace(
+                success=False,
+                message_id=None,
+                error_message="UNAVAILABLE",
+                token_invalid=False,
+            )
+        ),
+    ):
+        for expected_attempt in (1, 2, 3):
+            await outbox_worker.process_batch(async_db, batch_size=20)
+            await async_db.refresh(job)
+            assert job.attempts == expected_attempt
+            assert job.status == "FAILED"
+            for j in jobs:
+                j.scheduled_at = datetime.now(UTC) - timedelta(seconds=1)
+            await async_db.commit()
+
+        # 4th attempt exhausts max_retries=3 -> DEAD_LETTER
+        await outbox_worker.process_batch(async_db, batch_size=20)
+        await async_db.refresh(job)
+        assert job.attempts == 4
+        assert job.status == "DEAD_LETTER"
+
+    await async_db.refresh(token)
+    assert token.is_active is True

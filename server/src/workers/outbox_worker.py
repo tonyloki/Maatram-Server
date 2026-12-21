@@ -125,6 +125,7 @@ class OutboxWorker:
         """Process an individual claimed job and record delivery audit log with ownership verification."""
         now = datetime.now(UTC)
         success = False
+        permanent_failure = False
         provider = (
             getattr(self.email_client, "provider_name", "GMAIL_SMTP")
             if job.channel == "EMAIL"
@@ -171,8 +172,11 @@ class OutboxWorker:
                 provider_message_id = push_res.message_id
                 error_msg = push_res.error_message
 
-                # Deactivate invalid device token if indicated
+                # Deactivate invalid device token and mark permanent failure (no retry)
                 if push_res.token_invalid:
+                    permanent_failure = True
+                    if not error_msg:
+                        error_msg = "Invalid or unregistered FCM device token"
                     await db.execute(
                         update(DeviceToken)
                         .where(DeviceToken.fcm_token == job.recipient)
@@ -213,9 +217,17 @@ class OutboxWorker:
             current_job.locked_at = None
             current_job.last_error = None
         else:
-            current_job.last_error = error_msg
             current_job.locked_at = None
-            if current_job.attempts >= 4 or current_job.attempts > current_job.max_retries:
+            if permanent_failure:
+                current_job.last_error = f"[Permanent FCM token error] {error_msg}"
+                current_job.status = "DEAD_LETTER"
+                logger.error(
+                    "Outbox job %s permanently failed due to invalid FCM token; transitioned to DEAD_LETTER: %s",
+                    str(current_job.id),
+                    error_msg,
+                )
+            elif current_job.attempts >= 4 or current_job.attempts > current_job.max_retries:
+                current_job.last_error = error_msg
                 current_job.status = "DEAD_LETTER"
                 logger.error(
                     "Outbox job %s transitioned to DEAD_LETTER after %d attempts: %s",
@@ -224,6 +236,7 @@ class OutboxWorker:
                     error_msg,
                 )
             else:
+                current_job.last_error = error_msg
                 current_job.status = "FAILED"
                 backoff_delay = self.calculate_backoff_seconds(current_job.attempts)
                 current_job.scheduled_at = now + timedelta(seconds=backoff_delay)

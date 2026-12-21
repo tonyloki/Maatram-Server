@@ -1,5 +1,6 @@
 """Centralized Digital Badge & Achievement Evaluation Engine."""
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -765,7 +766,8 @@ class AchievementEngine:
                     )
                 ).scalars().all()
                 for fcm_token in tokens:
-                    idem_key = f"badge_push_{defn.id}_{user_id}_{evaluation_period}_{fcm_token[:24]}"
+                    token_hash = hashlib.sha256(fcm_token.encode("utf-8")).hexdigest()
+                    idem_key = f"badge_push_{defn.id}_{user_id}_{evaluation_period}_{token_hash}"
                     exists = (
                         await db.execute(
                             select(CommunicationJob.id).where(

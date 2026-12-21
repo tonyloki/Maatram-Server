@@ -1,89 +1,77 @@
-# Maatram Digital Badge & Achievement System — Final Production-Readiness Audit & Blocker Resolution Report
+# Maatram Digital Badge & Achievement System — Final Production-Readiness Audit & Hardening Report
 
 **Date**: 2026-12-21  
-**Audit & Implementation Scope**: Commit `f794a59` + controlled blocker fixes (Stages 1–6)  
-**Repository**: `https://github.com/tonyloki/Maatram-Server` (Branch: `main`, uncommitted local changes)  
+**Baseline Commit**: `6b6dfdd` (on `main`) + uncommitted hardening changes  
+**Repository**: `https://github.com/tonyloki/Maatram-Server`  
 
 ---
 
 ## 1. Executive Verdict
-**Verdict**: **PASS WITH LIMITATIONS (Core Engine, Deep Links, Outbox Push, and Flutter Build Verified; 2 External/Environment Blockers Remain)**
+**Verdict**: **VERIFIED BACKEND & MOBILE CORE (Admin Web UI & Live Provider Delivery Remain External Dependencies)**
 
-All 19 mentor-specified badges, original 3D PNG artwork, backend trigger workflows, `/achievements/:id` Flutter deep-link routing, deterministic period tie-breaking, and transactional outbox FCM push delivery are implemented and verified (**244/245** backend tests passing; **27/27** badge, E2E trigger, and notification tests passing; **8/8** Flutter badge & deep-link tests passing; `flutter build web --no-pub` passing).
-
-**Remaining Limitations**:
-1. **Stage 3 (Isolated PostgreSQL Integration)**: **NOT TESTED** locally (`127.0.0.1:5432` not listening; live Supabase schema/seed `f1a2b3c4d5e6` verified read-only without test writes; backend tests ran on `aiosqlite`).
-2. **Stage 5 (Admin Web UI)**: **BLOCKED — External Web Repo Absent** (`web/` was deleted prior to this session and no separate Maatram Admin Web repository exists on disk; all 5 backend admin endpoints are implemented and tested).
-3. **Pre-existing Unrelated Test Failures**: Backend `test_sprint1_acceptance.py::test_volunteer_application_journeys` (expects `403` on pending login vs `200`), and 2 Flutter legacy test files (`test/audit/phase4_all_38_screens_capture_test.dart`, `test/gamification/phase4_gamification_test.dart`) with outdated `getAchievements()` mock signatures.
+Both transactional outbox hardening items (full SHA-256 `fcm_token` idempotency keys and immediate `DEAD_LETTER` handling for permanent `token_invalid` FCM errors) and isolated PostgreSQL 18 verification (Alembic `upgrade`/`downgrade`/`upgrade`, schema constraints, `SELECT ... FOR UPDATE SKIP LOCKED`, and `uq_volunteer_achievement_period` concurrency) are now **verified**.
 
 ---
 
-## 2. Controlled Blocker Resolution Summary (Stages 1–6)
+## 2. Exact Changed Files (Uncommitted Local Changes)
 
-| Stage | Blocker | Status | Summary of Resolution & Verification |
-| :--- | :--- | :--- | :--- |
-| **Stage 1** | Flutter Build Restoration | **PASS** | Fixed trailing syntax error in `step5_privacy_consent.dart` and restored `verify_email_screen.dart` from `HEAD`. `verification_and_recovery_test.dart` (`3/3`) and `flutter build web --no-pub` pass. |
-| **Stage 2** | Achievement Deep Link (`/achievements/:id`) | **PASS** | Created `AchievementDetailScreen` (`didUpdateWidget` handles badge ID changes), registered `RouteNames.achievementDetailsPath` in `app_router.dart`. `digital_badges_test.dart` (`8/8`) passes including invalid ID & deep-link navigation. |
-| **Stage 3** | PostgreSQL Integration | **NOT TESTED (Local)** | `Test-NetConnection 127.0.0.1 -Port 5432` returned `False` (no local Postgres listener). Live Supabase `alembic_version = f1a2b3c4d5e6` and 19 active `achievement_definitions` verified read-only. |
-| **Stage 4** | Period Badge Operations (`BDG-10`, `BDG-11`) | **PASS (Runbook)** | Added deterministic `PointTransaction.volunteer_profile_id.asc()` tie-breaker in `evaluate_period_leaderboard_badges()`. `Asia/Kolkata` boundaries & `PERIOD_NOT_FINALIZED` (`400`) guard verified; admin runbook & correction policy documented below. |
-| **Stage 5** | Admin Badge Management UI | **BLOCKED** | No separate Maatram Admin Web repo exists on disk (`web/` deleted prior to session). Per boundary, no replacement app was created in `server/`. Backend endpoints (`/api/v1/admin/achievements*`) verified. |
-| **Stage 6** | Notification Reliability (FCM Outbox) | **PASS** | `_notify_badge_unlocked()` persists in-app `Notification(..., dispatch_push=False)` and enqueues idempotent `CommunicationJob(channel="PUSH", template_name="ACHIEVEMENT_UNLOCKED", status="PENDING")` per active `DeviceToken` inside `begin_nested()`, processed by `OutboxWorker` with exponential backoff. |
+- `server/src/services/achievement_engine.py`: Replaced `fcm_token[:24]` with `hashlib.sha256(fcm_token.encode("utf-8")).hexdigest()` in `_notify_badge_unlocked()` idempotency keys (`badge_push_{defn.id}_{user_id}_{evaluation_period}_{token_hash}`).
+- `server/src/workers/outbox_worker.py`: Updated `OutboxWorker.process_job()` so `push_res.token_invalid == True` deactivates `DeviceToken` (`is_active=False`), sets `permanent_failure=True`, transitions the job immediately to `DEAD_LETTER` with `last_error="[Permanent FCM token error] ..."`, and skips retries, while transient errors continue using exponential backoff (`min(3600, 30 * 2^(attempts-1))`) until `max_retries=3` exhaustion (`DEAD_LETTER`).
+- `server/tests/test_badge_e2e_triggers.py`: Added 3 tests:
+  - `test_e2e_badge_push_idempotency_key_handles_shared_24_char_prefix`
+  - `test_e2e_outbox_permanent_fcm_token_error_dead_letters_without_retry`
+  - `test_e2e_outbox_transient_error_backoff_and_retry_exhaustion_dead_letter`
+- `docs/audits/badge-system/FINAL_PRODUCTION_READINESS_AUDIT.md`: Updated with PostgreSQL 18 verification and hardening results.
 
 ---
 
-## 3. Transaction Integrity & Notification Outbox Results
+## 3. Outbox Idempotency & Retry Behavior
 
-| Check | Status | Evidence & Implementation Details |
+1. **Idempotency Keys**: `badge_push_{defn.id}_{user_id}_{evaluation_period}_{sha256(fcm_token)}` guarantees per-user, per-badge, per-evaluation-period, and per-device uniqueness without 24-character prefix collisions.
+2. **Permanent FCM Errors (`token_invalid=True`)**: `FCMClient.classify_error()` classifies confirmed unregistration/missing-token errors (`UNREGISTERED`, `REGISTRATION_TOKEN_NOT_REGISTERED`, `INVALID_REGISTRATION_TOKEN`, etc.) as `token_invalid=True`. `OutboxWorker.process_job()` deactivates `DeviceToken`, marks the job `DEAD_LETTER` immediately (0 retries), preserves `[Permanent FCM token error] <msg>` in `last_error`, and archives `CommunicationLog(status="FAILED")`.
+3. **Transient FCM Errors (`token_invalid=False`)**: Network/quota/unavailable errors mark the job `FAILED` with exponential backoff (`30s`, `60s`, `120s`, ..., capped at `3600s`) until `attempts >= 4 or attempts > max_retries` transitions it to `DEAD_LETTER`.
+4. **Concurrency & Crash Recovery**: `claim_batch()` uses PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` with `worker_id` + `locked_at` leases; `recover_expired_leases()` reclaims abandoned `PROCESSING` jobs (at-least-once delivery semantics if a worker crashes after FCM send and before DB commit).
+
+---
+
+## 4. PostgreSQL 18 Integration Results (Isolated Instance on Port `5433`)
+
+Executed against a disposable local PostgreSQL 18.4 instance (`postgresql+asyncpg://maatram:maatram_test@127.0.0.1:5433/maatram_test`, stopped and removed after testing; **live Supabase was never written to**):
+
+| Check | Command / Target | Result |
 | :--- | :--- | :--- |
-| Point transactions & badge awards committed atomically | **PASS** | `gamification_service.complete_and_award_event()` and `adjust_points()` flush `PointTransaction`, call `_evaluate_volunteer_achievements()`, and issue a single `await db.commit()`. |
-| Failure before commit cannot leave partial award | **PASS** | Uncommitted `VolunteerAchievement` rows live in the same `AsyncSession` transaction and roll back on exception. |
-| Notification & outbox enqueue failure cannot roll back valid award | **PASS** | `achievement_engine._notify_badge_unlocked()` uses `async with db.begin_nested():` wrapped in `try/except`; verified by `test_e2e_bdg17_early_bird_real_registration_and_notification_resilience`. |
-| Concurrent evaluation prevents duplicate awards/notifications | **PASS** | `VolunteerAchievement` insert uses `begin_nested()` savepoint catching `IntegrityError` on `uq_volunteer_achievement_period`, and `_notify_badge_unlocked()` only fires on successful insert. |
-| Transactional outbox for FCM push + bounded retry | **PASS** | `test_e2e_badge_unlock_enqueues_outbox_push_and_retries_transient_failure` verifies idempotent `CommunicationJob(channel="PUSH")` creation, transient failure -> `FAILED` + backoff, retry -> `SENT`, and `CommunicationLog(status="DELIVERED")`. |
+| Target Verification | `settings.DATABASE_URL` & `settings.DIRECT_URL` check | **PASS** (`127.0.0.1:5433/maatram_test`) |
+| Alembic `upgrade head` | `alembic upgrade head` | **PASS** (`97bb517503d6 -> c8e1f42a9012 -> e4f5a6b7c8d9 -> f1a2b3c4d5e6`) |
+| Schema & Constraints (`psql`) | `volunteer_achievements`, `communication_jobs` | **PASS** (`uq_volunteer_achievement_period`, `chk_volunteer_achievements_status`, `communication_jobs_idempotency_key_key`, `chk_comm_jobs_channel`, `chk_comm_jobs_status` present) |
+| Alembic `downgrade -1` & re-`upgrade head` | `ALLOW_DESTRUCTIVE_MIGRATION=true` | **PASS** (`f1a2b3c4d5e6 -> e4f5a6b7c8d9 -> f1a2b3c4d5e6`) |
+| Concurrency Suites | `pytest tests/test_concurrency.py tests/test_concurrency_group5.py -q` | **6 passed** (25.62s) |
+| Badge Concurrency & Outbox `SKIP LOCKED` | 2-session `asyncio.gather` + `OutboxWorker` `pg-w1`/`pg-w2` + `token_invalid=True` | **PASS** (`PG_BADGE_AND_OUTBOX_VERIFIED_OK`: 19 active badges seeded, 1 award + 1 PUSH job under concurrency, `w2` skipped `w1`-locked row, `token_invalid=True` -> `DEAD_LETTER` + `DeviceToken.is_active=False`) |
+| Isolated Schema Script | `tests/test_isolated_migrations.py` | **FAIL** (`AssertionError: alembic_version table missing in isolated schema` `test_migration_sandbox`; direct `alembic upgrade/downgrade/upgrade` against isolated DB `127.0.0.1:5433` passed) |
 
 ---
 
-## 4. Period Badge Operations (`BDG-10` & `BDG-11`) & Admin Runbook
+## 5. Regression Verification Results
 
-### Implementation Controls
-- **Timezone & Finalization Guard**: `_period_date_range()` uses `_get_tz("Asia/Kolkata")` (`UTC+5:30`). `admin_evaluate_period_badges()` raises `PERIOD_NOT_FINALIZED` (`400`) if `now < end_dt`.
-- **Deterministic Tie-Breaking**: `evaluate_period_leaderboard_badges()` orders by `SUM(total_points) DESC, MIN(created_at) ASC, PointTransaction.volunteer_profile_id.asc()`.
-- **Idempotency**: Re-running evaluation for an already-evaluated period does not create duplicate `VolunteerAchievement` or `CommunicationJob` rows (`test_e2e_bdg10_top10_and_bdg11_impact_champion_with_11_volunteers`).
-
-### Operational Admin Runbook (Manual Scheduled Execution)
-Because the backend deploys without an external cron/Celery beat scheduler in `server/src/main.py`:
-1. **Monthly Evaluation (`BDG-11` Impact Champion)**: On the 1st day of month `M+1` (after `00:00 IST`), an authorized Admin calls `POST /api/v1/admin/achievements/evaluate-period` with `{"period_type": "MONTH", "period_key": "YYYY-MM"}`.
-2. **Quarterly Evaluation (`BDG-10` Top 10 Trailblazer)**: On the 1st day of `Q+1` (`Jan 1`, `Apr 1`, `Jul 1`, `Oct 1` after `00:00 IST`), an authorized Admin calls `POST /api/v1/admin/achievements/evaluate-period` with `{"period_type": "QUARTER", "period_key": "YYYY-QN"}`.
-3. **Post-Period Point Correction / Revocation Policy**: If an admin adjusts points for a finalized period (`adjust_points()`), re-running `evaluate-period` grants any newly eligible volunteers (up to Top 10 / Rank #1). If an existing awardee's rank drops out of Top 10 / #1, the Admin inspects awards via `GET /api/v1/admin/achievements/{badge_id}/awards` and revokes the displaced award via `POST /api/v1/admin/achievements/awards/{award_id}/revoke` with a mandatory audit `reason`.
+| Suite / Tool | Command | Result |
+| :--- | :--- | :--- |
+| Focused Backend Badge, Outbox & Notification Tests | `cd server; ..\.venv\Scripts\python.exe -m pytest tests/test_badge_e2e_triggers.py tests/test_digital_badges.py tests/test_notifications.py -q` | **30 passed** (87.24s) |
+| Ruff (modified Python files) | `cd server; ..\.venv\Scripts\python.exe -m ruff check src/services/achievement_engine.py src/workers/outbox_worker.py tests/test_badge_e2e_triggers.py` | **All checks passed** |
+| Flutter Badge & Deep-Link Tests | `cd mobile; flutter test test/digital_badges_test.dart` | **8 passed** |
+| Flutter Web Production Build | `cd mobile; flutter build web --no-pub` | **PASS** (`Built build\web`, 206.7s) |
+| Legacy Regressions (Preserved, Unchanged) | Backend `tests/test_sprint1_acceptance.py::test_volunteer_application_journeys`; Flutter `test/audit/phase4_all_38_screens_capture_test.dart`, `test/gamification/phase4_gamification_test.dart` | **Pre-existing failures preserved** (`841e19e` pending-login `200` vs `403`; `b990245` `getAchievements()` mock signature mismatch) |
 
 ---
 
-## 5. Exact Files Modified (Uncommitted Local Changes)
+## 6. Verified vs. Unverified vs. Blocked Status
 
-- `server/src/services/achievement_engine.py` — Deterministic `volunteer_profile_id` tie-breaker; transactional outbox `CommunicationJob(channel="PUSH")` enqueueing in `_notify_badge_unlocked()`.
-- `server/src/services/gamification_service.py` — Atomic evaluation integration.
-- `server/src/services/registration_service.py` — `BDG-17` Early Bird evaluation trigger.
-- `server/openapi.json` — OpenAPI schema sync.
-- `server/tests/test_digital_badges.py` — 19-badge & admin RBAC tests.
-- `server/tests/test_badge_e2e_triggers.py` — E2E trigger tests + `test_e2e_badge_unlock_enqueues_outbox_push_and_retries_transient_failure`.
-- `mobile/lib/features/registration/presentation/steps/step5_privacy_consent.dart` — Removed accidental trailing block.
-- `mobile/lib/features/auth/presentation/verify_email_screen.dart` — Restored from `HEAD`.
-- `mobile/lib/features/gamification/presentation/achievement_detail_screen.dart` — Deep-link detail screen with `didUpdateWidget`.
-- `mobile/lib/app/router/app_router.dart` — Registered `/achievements/:id` (`RouteNames.achievementDetailsPath`).
-- `mobile/test/digital_badges_test.dart` — Added deep-link & invalid badge ID route test.
-- `docs/audits/badge-system/*.md` — Audit & verification reports.
-
----
-
-## 6. Full Verification & Regression Command Results
-
-| Suite / Tool | Command | Result | Notes |
-| :--- | :--- | :--- | :--- |
-| Badge, E2E & Notification Tests | `cd server; ..\.venv\Scripts\python.exe -m pytest tests/test_badge_e2e_triggers.py tests/test_digital_badges.py tests/test_notifications.py -q` | **27 passed** (107.82s) | Covers all 19 badges, real triggers, revocation, and outbox PUSH retry. |
-| Ruff (modified badge files) | `cd server; ..\.venv\Scripts\python.exe -m ruff check src/services/achievement_engine.py tests/test_badge_e2e_triggers.py` | **All checks passed** | 0 lint/format errors. |
-| Mypy (badge modules) | `cd server; ..\.venv\Scripts\python.exe -m mypy --follow-imports=silent src/services/achievement_engine.py src/services/gamification_service.py src/api/v1/gamification.py src/api/v1/admin.py` | **Success: no issues found in 4 source files** | Standalone full-graph `mypy` still reports 4 pre-existing errors in unrelated files (`volunteers.py`, `report_repo.py`, `smtp_client.py`, `deps.py`). |
-| Backend Full Suite | `cd server; ..\.venv\Scripts\python.exe -m pytest tests/ --ignore=tests/test_integrated_live.py --ignore=tests/verify_supabase_schema.py --ignore=tests/test_concurrency.py --ignore=tests/test_concurrency_group5.py --ignore=tests/test_isolated_migrations.py -q` | **244 passed, 1 failed** (288.42s) | 1 pre-existing failure: `tests/test_sprint1_acceptance.py::test_volunteer_application_journeys` (expects `403` on pending login; backend returns `200`). |
-| Flutter Badge & Deep-Link Tests | `cd mobile; flutter test test/digital_badges_test.dart` | **8 passed** | Covers 5 categories, 19 badges, 320/360/390/430/768dp viewports, error/retry, and `/achievements/:id` deep link + invalid ID. |
-| Flutter Full Suite | `cd mobile; flutter test` | **173 passed, 2 failed** | 2 pre-existing compilation failures in `test/audit/phase4_all_38_screens_capture_test.dart` and `test/gamification/phase4_gamification_test.dart` (`getAchievements()` mock override signature). |
-| Flutter Analyze | `cd mobile; flutter analyze` | **3 pre-existing issues** | 1 unused import warning (`category_card.dart`), 2 `invalid_override` errors in the 2 legacy test files above; **0 issues** in Stage 1 & Stage 2 modified files. |
-| Flutter Web Build | `cd mobile; flutter build web --no-pub` | **PASS** (`Built build\web`, 182.3s) | Clean production web bundle build. |
+- **Verified**:
+  - All 19 mentor-specified badges, original 3D PNG artwork, and real-workflow triggers (`30/30` focused backend tests, `8/8` Flutter badge/deep-link tests).
+  - Transactional outbox SHA-256 idempotency keys, permanent `token_invalid` `DEAD_LETTER` handling, transient exponential backoff, and retry exhaustion.
+  - Isolated PostgreSQL 18 Alembic `upgrade`/`downgrade`/`upgrade`, constraints, `SKIP LOCKED`, and `uq_volunteer_achievement_period` concurrency (`6/6` concurrency tests + `PG_BADGE_AND_OUTBOX_VERIFIED_OK`).
+  - Flutter Web production build (`Built build\web`).
+- **Unverified (Live External Providers / Known Limitations)**:
+  - Live Firebase FCM push delivery and live SMTP email delivery (intentionally mocked during tests).
+  - `test_isolated_migrations.py` `test_migration_sandbox` multi-schema isolation script (`alembic_version` lookup in `test_migration_sandbox`).
+  - Automated cron/scheduler for `BDG-10` / `BDG-11` (operated via documented manual Admin API runbook).
+- **Blocked**:
+  - **Admin Web Badge Management UI**: `web/` was deleted from this repository prior to these sessions (`40d8982` was last commit with `web/`), and no separate Maatram Admin Web repository exists on disk. All 5 backend admin endpoints (`/api/v1/admin/achievements*`) are implemented and verified.
