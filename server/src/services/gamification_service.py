@@ -25,6 +25,7 @@ from src.schemas.gamification import (
     AchievementDefinitionResponse,
     AdminAchievementCatalogueItem,
     AdminAchievementCatalogueResponse,
+    AdminAchievementOverviewResponse,
     AdminBadgeAwardItem,
     AdminBadgeAwardsListResponse,
     AttendeeCompletionPreview,
@@ -898,6 +899,166 @@ class GamificationService:
             for d in defs
         ]
         return AdminAchievementCatalogueResponse(items=items, total=len(items))
+
+    async def admin_achievements_overview(
+        self, db: AsyncSession, current_user: User
+    ) -> AdminAchievementOverviewResponse:
+        """Return aggregate achievement overview metrics from canonical PostgreSQL records."""
+        if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ForbiddenException("Admin access required.")
+
+        await achievement_engine.ensure_official_catalogue(db)
+        defs = list((await db.execute(select(AchievementDefinition))).scalars().all())
+        active_defs = [d for d in defs if d.is_active]
+        inactive_defs = [d for d in defs if not d.is_active]
+
+        def_by_id = {d.id: d for d in defs}
+        all_awards = list(
+            (
+                await db.execute(
+                    select(VolunteerAchievement)
+                    .options(
+                        selectinload(VolunteerAchievement.volunteer_profile).selectinload(
+                            VolunteerProfile.user
+                        )
+                    )
+                    .order_by(VolunteerAchievement.awarded_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        earned_awards = [a for a in all_awards if a.status == "EARNED"]
+        revoked_awards = [a for a in all_awards if a.status == "REVOKED"]
+
+        awards_by_tier: dict[str, int] = {}
+        monthly_awards = 0
+        quarterly_awards = 0
+        for a in earned_awards:
+            defn = def_by_id.get(a.achievement_id)
+            if defn:
+                awards_by_tier[defn.tier] = awards_by_tier.get(defn.tier, 0) + 1
+            ep = a.evaluation_period or ""
+            if len(ep) == 7 and "-" in ep and "Q" not in ep:
+                monthly_awards += 1
+            elif "-Q" in ep:
+                quarterly_awards += 1
+
+        recent_unlocks: list[AdminBadgeAwardItem] = []
+        for a in earned_awards[:10]:
+            defn = def_by_id.get(a.achievement_id)
+            vp = a.volunteer_profile
+            v_name = f"{vp.first_name} {vp.last_name}".strip() if vp else "Volunteer"
+            v_email = vp.user.email if (vp and vp.user) else ""
+            recent_unlocks.append(
+                AdminBadgeAwardItem(
+                    award_id=a.id,
+                    volunteer_profile_id=a.volunteer_profile_id,
+                    volunteer_name=v_name,
+                    volunteer_email=v_email,
+                    badge_id=a.achievement_id,
+                    badge_code=defn.code if defn else "",
+                    badge_title=defn.title if defn else "",
+                    awarded_at=a.awarded_at,
+                    achievement_value=a.achievement_value,
+                    evaluation_period=a.evaluation_period,
+                    evidence_metadata=a.evidence_metadata or {},
+                    status=a.status,
+                    revoked_at=a.revoked_at,
+                    revocation_reason=a.revocation_reason,
+                )
+            )
+
+        return AdminAchievementOverviewResponse(
+            total_definitions=len(defs),
+            active_definitions=len(active_defs),
+            inactive_definitions=len(inactive_defs),
+            total_awards=len(earned_awards),
+            revoked_awards=len(revoked_awards),
+            monthly_awards=monthly_awards,
+            quarterly_awards=quarterly_awards,
+            awards_by_tier=awards_by_tier,
+            recent_unlocks=recent_unlocks,
+        )
+
+    async def admin_list_all_badge_awards(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        *,
+        badge_id: uuid.UUID | None = None,
+        status: str | None = None,
+        search: str | None = None,
+        page: int = 1,
+        page_size: int = 25,
+    ) -> AdminBadgeAwardsListResponse:
+        """List paginated volunteer badge awards across all badges with optional filters."""
+        if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ForbiddenException("Admin access required.")
+
+        defs = {
+            d.id: d for d in (await db.execute(select(AchievementDefinition))).scalars().all()
+        }
+        stmt = (
+            select(VolunteerAchievement)
+            .options(
+                selectinload(VolunteerAchievement.volunteer_profile).selectinload(
+                    VolunteerProfile.user
+                )
+            )
+            .order_by(VolunteerAchievement.awarded_at.desc())
+        )
+        if badge_id is not None:
+            stmt = stmt.where(VolunteerAchievement.achievement_id == badge_id)
+        if status and status.upper() in ("EARNED", "REVOKED"):
+            stmt = stmt.where(VolunteerAchievement.status == status.upper())
+
+        rows = list((await db.execute(stmt)).scalars().all())
+        q = (search or "").strip().lower()
+        filtered: list[AdminBadgeAwardItem] = []
+        for a in rows:
+            defn = defs.get(a.achievement_id)
+            vp = a.volunteer_profile
+            v_name = f"{vp.first_name} {vp.last_name}".strip() if vp else "Volunteer"
+            v_email = vp.user.email if (vp and vp.user) else ""
+            b_code = defn.code if defn else ""
+            b_title = defn.title if defn else ""
+            if q and not (
+                q in v_name.lower()
+                or q in v_email.lower()
+                or q in b_code.lower()
+                or q in b_title.lower()
+                or q in (a.evaluation_period or "").lower()
+            ):
+                continue
+            filtered.append(
+                AdminBadgeAwardItem(
+                    award_id=a.id,
+                    volunteer_profile_id=a.volunteer_profile_id,
+                    volunteer_name=v_name,
+                    volunteer_email=v_email,
+                    badge_id=a.achievement_id,
+                    badge_code=b_code,
+                    badge_title=b_title,
+                    awarded_at=a.awarded_at,
+                    achievement_value=a.achievement_value,
+                    evaluation_period=a.evaluation_period,
+                    evidence_metadata=a.evidence_metadata or {},
+                    status=a.status,
+                    revoked_at=a.revoked_at,
+                    revocation_reason=a.revocation_reason,
+                )
+            )
+
+        total = len(filtered)
+        start = (page - 1) * page_size
+        return AdminBadgeAwardsListResponse(
+            items=filtered[start : start + page_size],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
 
     async def admin_update_achievement(
         self,

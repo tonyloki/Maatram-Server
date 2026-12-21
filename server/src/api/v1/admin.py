@@ -13,6 +13,7 @@ from src.schemas.admin import AdminDashboardResponse, AuditLogListResponse
 from src.schemas.gamification import (
     AdminAchievementCatalogueItem,
     AdminAchievementCatalogueResponse,
+    AdminAchievementOverviewResponse,
     AdminAchievementUpdateRequest,
     AdminBadgeAwardItem,
     AdminBadgeAwardsListResponse,
@@ -321,6 +322,45 @@ async def admin_list_achievements(
 ) -> AdminAchievementCatalogueResponse:
     """View all 19 badge definitions, criteria, and award counts."""
     return await gamification_service.admin_list_achievements(db=db, current_user=current_user)
+
+
+@router.get(
+    "/achievements/overview",
+    response_model=AdminAchievementOverviewResponse,
+    summary="Aggregate digital badge overview metrics (Admin only)",
+)
+async def admin_achievements_overview(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+) -> AdminAchievementOverviewResponse:
+    """Return total definitions, active/inactive, tier breakdown, and recent unlocks."""
+    return await gamification_service.admin_achievements_overview(db=db, current_user=current_user)
+
+
+@router.get(
+    "/achievements/awards",
+    response_model=AdminBadgeAwardsListResponse,
+    summary="List and filter volunteer badge awards across all badges (Admin only)",
+)
+async def admin_list_all_badge_awards(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+    badge_id: uuid.UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+) -> AdminBadgeAwardsListResponse:
+    """List paginated volunteer badge awards with optional badge, status, and search filters."""
+    return await gamification_service.admin_list_all_badge_awards(
+        db=db,
+        current_user=current_user,
+        badge_id=badge_id,
+        status=status,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.patch(

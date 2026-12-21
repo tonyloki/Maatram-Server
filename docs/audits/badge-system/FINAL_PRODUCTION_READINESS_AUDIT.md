@@ -1,77 +1,64 @@
-# Maatram Digital Badge & Achievement System — Final Production-Readiness Audit & Hardening Report
+# Maatram Digital Badge & Achievement System — Final Production-Readiness Audit
 
 **Date**: 2026-12-21  
-**Baseline Commit**: `6b6dfdd` (on `main`) + uncommitted hardening changes  
-**Repository**: `https://github.com/tonyloki/Maatram-Server`  
+**Baseline Commit**: `72260a9` (on `main`) + uncommitted Stage A–F implementation  
+**Repository**: `https://github.com/tonyloki/Maatram-Server` (Monorepo: `server/`, `web/`, `mobile/`, `docs/`)  
 
 ---
 
-## 1. Executive Verdict
-**Verdict**: **VERIFIED BACKEND & MOBILE CORE (Admin Web UI & Live Provider Delivery Remain External Dependencies)**
+## 1. Final Verdict
+**Verdict**: **PASS WITH LIMITATIONS**
 
-Both transactional outbox hardening items (full SHA-256 `fcm_token` idempotency keys and immediate `DEAD_LETTER` handling for permanent `token_invalid` FCM errors) and isolated PostgreSQL 18 verification (Alembic `upgrade`/`downgrade`/`upgrade`, schema constraints, `SELECT ... FOR UPDATE SKIP LOCKED`, and `uq_volunteer_achievement_period` concurrency) are now **verified**.
-
----
-
-## 2. Exact Changed Files (Uncommitted Local Changes)
-
-- `server/src/services/achievement_engine.py`: Replaced `fcm_token[:24]` with `hashlib.sha256(fcm_token.encode("utf-8")).hexdigest()` in `_notify_badge_unlocked()` idempotency keys (`badge_push_{defn.id}_{user_id}_{evaluation_period}_{token_hash}`).
-- `server/src/workers/outbox_worker.py`: Updated `OutboxWorker.process_job()` so `push_res.token_invalid == True` deactivates `DeviceToken` (`is_active=False`), sets `permanent_failure=True`, transitions the job immediately to `DEAD_LETTER` with `last_error="[Permanent FCM token error] ..."`, and skips retries, while transient errors continue using exponential backoff (`min(3600, 30 * 2^(attempts-1))`) until `max_retries=3` exhaustion (`DEAD_LETTER`).
-- `server/tests/test_badge_e2e_triggers.py`: Added 3 tests:
-  - `test_e2e_badge_push_idempotency_key_handles_shared_24_char_prefix`
-  - `test_e2e_outbox_permanent_fcm_token_error_dead_letters_without_retry`
-  - `test_e2e_outbox_transient_error_backoff_and_retry_exhaustion_dead_letter`
-- `docs/audits/badge-system/FINAL_PRODUCTION_READINESS_AUDIT.md`: Updated with PostgreSQL 18 verification and hardening results.
+All core capabilities—19 mentor-approved badges, real-workflow triggers, automatic monthly (`BDG-11`) & quarterly (`BDG-10`) scheduler with PostgreSQL advisory locks, transactional outbox SHA-256 idempotency + permanent FCM `DEAD_LETTER` handling, isolated PostgreSQL 18 migration & concurrency verification, Flutter badge UI & `/achievements/:id` deep link, and the restored Next.js Admin Web `/admin/achievements` dashboard—are implemented and verified. Only live external provider delivery (live FCM device push and live Gmail SMTP dispatch) remains unverified in production.
 
 ---
 
-## 3. Outbox Idempotency & Retry Behavior
+## 2. Implemented Functionality & Exact Files Changed
 
-1. **Idempotency Keys**: `badge_push_{defn.id}_{user_id}_{evaluation_period}_{sha256(fcm_token)}` guarantees per-user, per-badge, per-evaluation-period, and per-device uniqueness without 24-character prefix collisions.
-2. **Permanent FCM Errors (`token_invalid=True`)**: `FCMClient.classify_error()` classifies confirmed unregistration/missing-token errors (`UNREGISTERED`, `REGISTRATION_TOKEN_NOT_REGISTERED`, `INVALID_REGISTRATION_TOKEN`, etc.) as `token_invalid=True`. `OutboxWorker.process_job()` deactivates `DeviceToken`, marks the job `DEAD_LETTER` immediately (0 retries), preserves `[Permanent FCM token error] <msg>` in `last_error`, and archives `CommunicationLog(status="FAILED")`.
-3. **Transient FCM Errors (`token_invalid=False`)**: Network/quota/unavailable errors mark the job `FAILED` with exponential backoff (`30s`, `60s`, `120s`, ..., capped at `3600s`) until `attempts >= 4 or attempts > max_retries` transitions it to `DEAD_LETTER`.
-4. **Concurrency & Crash Recovery**: `claim_batch()` uses PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` with `worker_id` + `locked_at` leases; `recover_expired_leases()` reclaims abandoned `PROCESSING` jobs (at-least-once delivery semantics if a worker crashes after FCM send and before DB commit).
+1. **PostgreSQL Migration Harness Fix**:
+   - `server/alembic/env.py`: Added `await connection.commit()` after `await connection.run_sync(do_run_migrations)` in `run_async_migrations()` so isolated non-`public` schema DDL commits instead of rolling back on connection close.
+   - `server/tests/test_isolated_migrations.py`: Updated expected domain table count from `29` to `30` (accounting for `rate_limit_attempts` added in migration `c8e1f42a9012`).
+2. **Automated Monthly & Quarterly Badge Scheduler**:
+   - `server/src/workers/badge_scheduler.py`: Added `BadgePeriodScheduler` using `Asia/Kolkata` boundaries (`get_previous_finalized_periods`), PostgreSQL transaction-scoped advisory lock (`pg_try_advisory_xact_lock(88421011)`), `AuditLog` completion/error tracking, and safe retries.
+   - `server/src/main.py`: Started `_run_badge_scheduler_loop()` non-blockingly in FastAPI `lifespan` with graceful `CancelledError` shutdown.
+   - `server/tests/test_badge_scheduler.py`: Added 5 tests for IST boundaries, monthly/quarterly execution, advisory lock concurrency, failure/retry, and manual fallback interaction.
+3. **Outbox DLQ Guard, Admin Overview & Provider Verification**:
+   - `server/src/schemas/gamification.py`, `server/src/services/gamification_service.py`, `server/src/api/v1/admin.py`: Added `GET /api/v1/admin/achievements/overview` and `GET /api/v1/admin/achievements/awards` (paginated + filtered); synced `server/openapi.json`.
+   - `server/src/services/notification_service.py`: Guarded `requeue_job()` against retrying permanent FCM token errors (`400 PERMANENT_FAILURE_NOT_RETRYABLE`).
+   - `server/tests/test_provider_verification.py`: Added 5 controlled tests for SMTP config/masking/timeout/auth-error secret safety, FCM error classification, DLQ retry blocking, and admin overview/awards RBAC.
+4. **Admin Web Restoration & Digital Badge Management (`web/`)**:
+   - Restored `web/` from `HEAD` (`git checkout HEAD -- web/`) and copied the 19 original 3D PNGs to `web/public/assets/badges/`.
+   - `web/src/components/navigation/admin-sidebar.tsx`: Added `Achievements` (`/admin/achievements`) nav item.
+   - `web/src/lib/api-client.ts`: Added `/admin/achievements` cache invalidation on mutations.
+   - `web/src/app/admin/achievements/page.tsx`: Implemented Achievement Overview, 19-Badge Catalogue & Toggle, Award History & Search/Filter, Finalized Period Evaluation (`BDG-10`/`BDG-11`), and Audited Award Revocation.
+5. **Documentation Deliverables**:
+   - `docs/operations/PRODUCTION_OPERATIONS_RUNBOOK.md`
+   - `docs/architecture/ADMIN_WEB_API_INTEGRATION_CONTRACT.md`
+   - `docs/architecture/BADGE_EVALUATION_SCHEDULER.md`
 
 ---
 
-## 4. PostgreSQL 18 Integration Results (Isolated Instance on Port `5433`)
+## 3. Test Commands & Actual Results
 
-Executed against a disposable local PostgreSQL 18.4 instance (`postgresql+asyncpg://maatram:maatram_test@127.0.0.1:5433/maatram_test`, stopped and removed after testing; **live Supabase was never written to**):
-
-| Check | Command / Target | Result |
+| Suite / Check | Command | Actual Result |
 | :--- | :--- | :--- |
-| Target Verification | `settings.DATABASE_URL` & `settings.DIRECT_URL` check | **PASS** (`127.0.0.1:5433/maatram_test`) |
-| Alembic `upgrade head` | `alembic upgrade head` | **PASS** (`97bb517503d6 -> c8e1f42a9012 -> e4f5a6b7c8d9 -> f1a2b3c4d5e6`) |
-| Schema & Constraints (`psql`) | `volunteer_achievements`, `communication_jobs` | **PASS** (`uq_volunteer_achievement_period`, `chk_volunteer_achievements_status`, `communication_jobs_idempotency_key_key`, `chk_comm_jobs_channel`, `chk_comm_jobs_status` present) |
-| Alembic `downgrade -1` & re-`upgrade head` | `ALLOW_DESTRUCTIVE_MIGRATION=true` | **PASS** (`f1a2b3c4d5e6 -> e4f5a6b7c8d9 -> f1a2b3c4d5e6`) |
-| Concurrency Suites | `pytest tests/test_concurrency.py tests/test_concurrency_group5.py -q` | **6 passed** (25.62s) |
-| Badge Concurrency & Outbox `SKIP LOCKED` | 2-session `asyncio.gather` + `OutboxWorker` `pg-w1`/`pg-w2` + `token_invalid=True` | **PASS** (`PG_BADGE_AND_OUTBOX_VERIFIED_OK`: 19 active badges seeded, 1 award + 1 PUSH job under concurrency, `w2` skipped `w1`-locked row, `token_invalid=True` -> `DEAD_LETTER` + `DeviceToken.is_active=False`) |
-| Isolated Schema Script | `tests/test_isolated_migrations.py` | **FAIL** (`AssertionError: alembic_version table missing in isolated schema` `test_migration_sandbox`; direct `alembic upgrade/downgrade/upgrade` against isolated DB `127.0.0.1:5433` passed) |
-
----
-
-## 5. Regression Verification Results
-
-| Suite / Tool | Command | Result |
-| :--- | :--- | :--- |
-| Focused Backend Badge, Outbox & Notification Tests | `cd server; ..\.venv\Scripts\python.exe -m pytest tests/test_badge_e2e_triggers.py tests/test_digital_badges.py tests/test_notifications.py -q` | **30 passed** (87.24s) |
-| Ruff (modified Python files) | `cd server; ..\.venv\Scripts\python.exe -m ruff check src/services/achievement_engine.py src/workers/outbox_worker.py tests/test_badge_e2e_triggers.py` | **All checks passed** |
+| Backend Badge, Scheduler, Outbox & Provider Suite | `cd server; ..\.venv\Scripts\python.exe -m pytest tests/test_badge_scheduler.py tests/test_provider_verification.py tests/test_badge_e2e_triggers.py tests/test_digital_badges.py tests/test_notifications.py -q` | **40 passed** (111.25s) |
+| Ruff (All Modified Python Files) | `cd server; ..\.venv\Scripts\python.exe -m ruff check src/workers/badge_scheduler.py src/main.py src/services/gamification_service.py src/services/notification_service.py src/api/v1/admin.py src/schemas/gamification.py tests/test_badge_scheduler.py tests/test_provider_verification.py` | **All checks passed** |
+| Isolated PostgreSQL 18 Migration Lifecycle | `cd server; ..\.venv\Scripts\python.exe tests/test_isolated_migrations.py` (against `127.0.0.1:5433/maatram_test`) | **PASSED** (30 domain tables + `alembic_version` up/base/up; `public` untouched) |
+| PostgreSQL 18 Advisory Lock Verification | `BadgePeriodScheduler` 2-session `pg_try_advisory_xact_lock(88421011)` on `127.0.0.1:5433/maatram_test` | **PASSED** (`PG_SCHEDULER_ADVISORY_LOCK_VERIFIED_OK`) |
+| PostgreSQL 18 Concurrency Suites | `pytest tests/test_concurrency.py tests/test_concurrency_group5.py -q` (`127.0.0.1:5433/maatram_test`) | **6 passed** (25.62s) |
+| Admin & Volunteer Web Typecheck | `cd web; npm run typecheck` | **PASS** (0 errors) |
+| Admin & Volunteer Web ESLint | `cd web; npm run lint` | **PASS** (0 errors, 37 warnings) |
+| Admin & Volunteer Web Build | `cd web; npm run build` | **PASS** (46/46 routes compiled including `/admin/achievements`; Next.js `16.4.4` security upgrade advisory noted) |
 | Flutter Badge & Deep-Link Tests | `cd mobile; flutter test test/digital_badges_test.dart` | **8 passed** |
-| Flutter Web Production Build | `cd mobile; flutter build web --no-pub` | **PASS** (`Built build\web`, 206.7s) |
-| Legacy Regressions (Preserved, Unchanged) | Backend `tests/test_sprint1_acceptance.py::test_volunteer_application_journeys`; Flutter `test/audit/phase4_all_38_screens_capture_test.dart`, `test/gamification/phase4_gamification_test.dart` | **Pre-existing failures preserved** (`841e19e` pending-login `200` vs `403`; `b990245` `getAchievements()` mock signature mismatch) |
+| Flutter Web Production Build | `cd mobile; flutter build web --no-pub` | **PASS** (`Built build\web`) |
+| Preserved Historical Legacy Failures | `tests/test_sprint1_acceptance.py::test_volunteer_application_journeys`; `mobile/test/audit/phase4_all_38_screens_capture_test.dart`, `mobile/test/gamification/phase4_gamification_test.dart` | **Pre-existing failures preserved** (`841e19e` pending-login `200` vs `403`; `b990245` `getAchievements()` mock signature) |
 
 ---
 
-## 6. Verified vs. Unverified vs. Blocked Status
-
-- **Verified**:
-  - All 19 mentor-specified badges, original 3D PNG artwork, and real-workflow triggers (`30/30` focused backend tests, `8/8` Flutter badge/deep-link tests).
-  - Transactional outbox SHA-256 idempotency keys, permanent `token_invalid` `DEAD_LETTER` handling, transient exponential backoff, and retry exhaustion.
-  - Isolated PostgreSQL 18 Alembic `upgrade`/`downgrade`/`upgrade`, constraints, `SKIP LOCKED`, and `uq_volunteer_achievement_period` concurrency (`6/6` concurrency tests + `PG_BADGE_AND_OUTBOX_VERIFIED_OK`).
-  - Flutter Web production build (`Built build\web`).
-- **Unverified (Live External Providers / Known Limitations)**:
-  - Live Firebase FCM push delivery and live SMTP email delivery (intentionally mocked during tests).
-  - `test_isolated_migrations.py` `test_migration_sandbox` multi-schema isolation script (`alembic_version` lookup in `test_migration_sandbox`).
-  - Automated cron/scheduler for `BDG-10` / `BDG-11` (operated via documented manual Admin API runbook).
-- **Blocked**:
-  - **Admin Web Badge Management UI**: `web/` was deleted from this repository prior to these sessions (`40d8982` was last commit with `web/`), and no separate Maatram Admin Web repository exists on disk. All 5 backend admin endpoints (`/api/v1/admin/achievements*`) are implemented and verified.
+## 4. Security, Limitations & Deployment Prerequisites
+- **Security**: All admin routes enforce `require_role("ADMIN", "SUPER_ADMIN")` + `verify_csrf` on mutations; `web/src/lib/api-client.ts` uses `HttpOnly` cookies + in-memory Bearer token + `X-CSRF-Token`; SMTP/FCM errors never log secrets or PII.
+- **Remaining Limitations**:
+  1. Live FCM push and live Gmail SMTP delivery were verified via controlled error/config tests and mocks rather than live external sends.
+  2. Next.js `16.4.4` reported a known security advisory during `next build` (recommended upgrade: `next upgrade --agent=security`).
+- **Confirmation**: No production systems, live Supabase records, or external user accounts were modified.

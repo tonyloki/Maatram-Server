@@ -85,10 +85,10 @@ async def main():
             "alembic_version table missing in isolated schema"
         )
         domain_tables = [t for t in tables_after_upgrade if t != "alembic_version"]
-        assert len(domain_tables) == 29, (
-            f"Expected 29 domain tables, got {len(domain_tables)}: {domain_tables}"
+        assert len(domain_tables) == 30, (
+            f"Expected 30 domain tables, got {len(domain_tables)}: {domain_tables}"
         )
-        print(f"    SUCCESS: All 29 tables verified in '{ISOLATED_SCHEMA}'")
+        print(f"    SUCCESS: All 30 tables verified in '{ISOLATED_SCHEMA}'")
 
         # 4. Verify public schema was NOT touched during isolated upgrade
         public_tables_during = await get_tables_in_schema(engine, "public")
@@ -118,8 +118,8 @@ async def main():
         run_alembic_command("upgrade", "head", ISOLATED_SCHEMA)
         tables_after_reupgrade = await get_tables_in_schema(engine, ISOLATED_SCHEMA)
         domain_tables_reup = [t for t in tables_after_reupgrade if t != "alembic_version"]
-        assert len(domain_tables_reup) == 29, (
-            f"Expected 29 domain tables after reupgrade, got: {len(domain_tables_reup)}"
+        assert len(domain_tables_reup) == 30, (
+            f"Expected 30 domain tables after reupgrade, got: {len(domain_tables_reup)}"
         )
         print(
             f"    SUCCESS: Clean re-upgrade verified in '{ISOLATED_SCHEMA}' ({len(domain_tables_reup)} tables)"

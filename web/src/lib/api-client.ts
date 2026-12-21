@@ -89,8 +89,8 @@ function invalidateCacheForMutation(endpoint: string): void {
     invalidateMatchingCache(["/consent", "/volunteers"]);
   } else if (norm.startsWith("/volunteers")) {
     invalidateMatchingCache(["/volunteers", "/users/me"]);
-  } else if (norm.startsWith("/gamification")) {
-    invalidateMatchingCache(["/gamification", "/admin/dashboard"]);
+  } else if (norm.startsWith("/gamification") || norm.startsWith("/admin/achievements")) {
+    invalidateMatchingCache(["/gamification", "/admin/achievements", "/admin/dashboard"]);
   } else {
     invalidateMatchingCache(["/admin/dashboard"]);
   }

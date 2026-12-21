@@ -4,6 +4,7 @@ import math
 import uuid
 from typing import Literal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.exceptions import (
@@ -13,6 +14,7 @@ from src.core.exceptions import (
 )
 from src.core.logging import get_logger
 from src.integrations.fcm_client import fcm_client
+from src.models.communications import CommunicationJob
 from src.models.notifications import DeviceToken, Notification
 from src.models.users import User
 from src.repositories.notification_repo import (
@@ -234,9 +236,20 @@ class NotificationService:
         actor_user_id: uuid.UUID | None = None,
     ) -> OutboxRetryResponse:
         """Requeue a failed or dead-letter outbox communication job with row locking and audit logging."""
+        existing = (
+            await db.execute(select(CommunicationJob).where(CommunicationJob.id == job_id))
+        ).scalar_one_or_none()
+        if not existing:
+            raise NotFoundException("Outbox job not found.")
+        if existing.last_error and "[Permanent FCM token error]" in existing.last_error:
+            raise DomainException(
+                "Permanent FCM token error cannot be retried; volunteer must register a new device token.",
+                status_code=400,
+                code="PERMANENT_FAILURE_NOT_RETRYABLE",
+            )
         updated = await self.repo.requeue_outbox_job(
             db=db,
-            job_or_id=job_id,
+            job_or_id=existing,
             actor_user_id=actor_user_id,
         )
         await db.commit()

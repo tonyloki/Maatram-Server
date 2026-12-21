@@ -8,6 +8,7 @@ import {
   Users,
   CalendarDays,
   Trophy,
+  Award,
   ScrollText,
   Settings,
   LogOut,
@@ -37,6 +38,11 @@ const ADMIN_NAV_ITEMS = [
     label: "Leaderboard",
     href: "/admin/leaderboard",
     icon: Trophy,
+  },
+  {
+    label: "Achievements",
+    href: "/admin/achievements",
+    icon: Award,
   },
   {
     label: "Audit Logs",

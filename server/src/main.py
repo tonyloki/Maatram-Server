@@ -20,6 +20,7 @@ from src.core.exceptions import (
 )
 from src.core.logging import logger
 from src.core.timing_middleware import RequestTimingMiddleware
+from src.workers.badge_scheduler import badge_scheduler
 from src.workers.outbox_worker import outbox_worker
 
 
@@ -37,21 +38,37 @@ async def _run_outbox_worker_loop() -> None:
         await asyncio.sleep(3)
 
 
+async def _run_badge_scheduler_loop() -> None:
+    """Background scheduler for finalized monthly (BDG-11) and quarterly (BDG-10) badges."""
+    while True:
+        try:
+            async with AsyncSessionLocal() as db:
+                await badge_scheduler.run_pending_evaluations(db)
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning(f"Background badge scheduler notice: {e}")
+        await asyncio.sleep(300)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Application lifespan context managing startup initialization and graceful shutdown."""
     logger.info(f"Starting {settings.PROJECT_NAME} [Environment: {settings.ENVIRONMENT}]")
     logger.info(f"API documentation accessible at /docs (OpenAPI prefix: {settings.API_V1_STR})")
     worker_task = asyncio.create_task(_run_outbox_worker_loop())
+    scheduler_task = asyncio.create_task(_run_badge_scheduler_loop())
     try:
         yield
     finally:
         logger.info("Initiating graceful shutdown...")
         worker_task.cancel()
-        try:
-            await worker_task
-        except asyncio.CancelledError:
-            pass
+        scheduler_task.cancel()
+        for t in (worker_task, scheduler_task):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
         await close_db_connections()
         logger.info("Application shutdown complete.")
 

@@ -268,3 +268,17 @@ class PeriodEvaluationResponse(BaseSchema):
     period_type: str
     period_key: str
     awards_granted: int
+
+
+class AdminAchievementOverviewResponse(BaseSchema):
+    """Aggregate overview metrics for the Admin Digital Badge dashboard."""
+
+    total_definitions: int
+    active_definitions: int
+    inactive_definitions: int
+    total_awards: int
+    revoked_awards: int
+    monthly_awards: int
+    quarterly_awards: int
+    awards_by_tier: dict[str, int]
+    recent_unlocks: list[AdminBadgeAwardItem]
