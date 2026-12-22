@@ -69,6 +69,9 @@ async def list_events(
     search: str | None = Query(
         default=None, description="Keyword search in title, description, location"
     ),
+    cycle_year: int | None = Query(
+        default=None, ge=2020, le=2100, description="Filter by Asia/Kolkata calendar year"
+    ),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> EventListResponse:
@@ -82,6 +85,7 @@ async def list_events(
         from_date=from_date,
         to_date=to_date,
         search=search,
+        cycle_year=cycle_year,
         page=page,
         page_size=limit,
     )

@@ -21,6 +21,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { useYearFilter } from "@/lib/year-filter-context";
 import { EventItem, EventListResponse } from "@/types";
 
 interface DisplayEvent {
@@ -55,6 +56,7 @@ export default function VolunteerEventsPage() {
   const [savedEventIds, setSavedEventIds] = useState<Set<string>>(new Set());
 
   // Search & Filters
+  const { selectedYear } = useYearFilter();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [sortBy, setSortBy] = useState<"SOONEST" | "RECENT">("SOONEST");
@@ -64,7 +66,7 @@ export default function VolunteerEventsPage() {
     setError(null);
     try {
       const res = await apiClient.get<EventListResponse>("/events", {
-        params: { page: 1, limit: 100 },
+        params: { page: 1, limit: 100, cycle_year: selectedYear },
       });
       setEvents(res.data.items || []);
     } catch (err: unknown) {
@@ -73,7 +75,7 @@ export default function VolunteerEventsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [selectedYear]);
 
   useEffect(() => {
     void loadData();

@@ -652,6 +652,119 @@
         }
       }
     },
+    "/api/v1/users/me/year-filter": {
+      "patch": {
+        "tags": [
+          "Users & Sessions"
+        ],
+        "summary": "Persist authenticated user's global calendar-year filter preference",
+        "description": "Update the caller's own preferred_cycle_year without affecting any other user.",
+        "operationId": "update_year_filter_api_v1_users_me_year_filter_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "name": "csrf_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Csrf Token"
+            }
+          },
+          {
+            "name": "refresh_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Refresh Token"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YearFilterPreferenceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/me/sessions": {
       "get": {
         "tags": [
@@ -2557,6 +2670,26 @@
             "description": "Keyword search in title, description, location"
           },
           {
+            "name": "cycle_year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2100,
+                  "minimum": 2020
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by Asia/Kolkata calendar year",
+              "title": "Cycle Year"
+            },
+            "description": "Filter by Asia/Kolkata calendar year"
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -4409,6 +4542,26 @@
           }
         ],
         "parameters": [
+          {
+            "name": "cycle_year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2100,
+                  "minimum": 2020
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by Asia/Kolkata calendar year",
+              "title": "Cycle Year"
+            },
+            "description": "Filter by Asia/Kolkata calendar year"
+          },
           {
             "name": "page",
             "in": "query",
@@ -7431,6 +7584,71 @@
         }
       }
     },
+    "/api/v1/notifications/{notification_id}": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Get a single in-app notification by ID",
+        "description": "Fetch a single notification owned by the authenticated user (for deep links).",
+        "operationId": "get_notification_detail_api_v1_notifications__notification_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Notification Id"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications/{notification_id}/read": {
       "patch": {
         "tags": [
@@ -8909,6 +9127,26 @@
           }
         ],
         "parameters": [
+          {
+            "name": "cycle_year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2100,
+                  "minimum": 2020
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter metrics by Asia/Kolkata calendar year",
+              "title": "Cycle Year"
+            },
+            "description": "Filter metrics by Asia/Kolkata calendar year"
+          },
           {
             "name": "access_token",
             "in": "cookie",
@@ -17122,6 +17360,17 @@
             ],
             "title": "Last Login At"
           },
+          "preferred_cycle_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Cycle Year"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -17830,6 +18079,26 @@
         "type": "object",
         "title": "WithdrawRequest",
         "description": "Payload for volunteer registration withdrawal."
+      },
+      "YearFilterPreferenceRequest": {
+        "properties": {
+          "cycle_year": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2100.0,
+                "minimum": 2020.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Year"
+          }
+        },
+        "type": "object",
+        "title": "YearFilterPreferenceRequest",
+        "description": "Per-user global calendar-year filter preference."
       },
       "YearlyConsistencyMetric": {
         "properties": {

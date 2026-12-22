@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/models/achievement_model.dart';
+import '../../../../core/state/year_filter_provider.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/theme/radii.dart';
 import '../../../../core/theme/spacing.dart';
@@ -20,7 +21,8 @@ class AchievementsTabView extends ConsumerStatefulWidget {
       _AchievementsTabViewState();
 }
 
-class _AchievementsTabViewState extends ConsumerState<AchievementsTabView> {
+class _AchievementsTabViewState extends ConsumerState<AchievementsTabView>
+    with WidgetsBindingObserver {
   VolunteerAchievementsModel? _achievements;
   bool _isLoading = true;
   String? _errorMessage;
@@ -37,7 +39,22 @@ class _AchievementsTabViewState extends ConsumerState<AchievementsTabView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _selectedYear = ref.read(yearFilterProvider);
     _loadAchievements();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _loadAchievements();
+    }
   }
 
   Future<void> _loadAchievements() async {
@@ -98,6 +115,17 @@ class _AchievementsTabViewState extends ConsumerState<AchievementsTabView> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(yearFilterProvider, (prev, next) {
+      if (prev != next && _selectedYear != next) {
+        setState(() => _selectedYear = next);
+        _loadAchievements();
+      }
+    });
+    ref.listen<int>(achievementsRefreshProvider, (prev, next) {
+      if (prev != next) {
+        _loadAchievements();
+      }
+    });
     if (_isLoading) {
       return Padding(
         padding: const EdgeInsets.all(MaatramSpacing.md),

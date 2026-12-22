@@ -1,0 +1,129 @@
+{
+  "db_registrations": [
+    {
+      "id": "671f6f86-9e2d-403f-b8f2-8bd6eae34134",
+      "status": "SELECTED",
+      "selected_at": "2026-12-22 14:31:13.326754+00:00"
+    }
+  ],
+  "db_attendance": [
+    {
+      "id": "b36a67f2-6b8c-4414-bf27-97cd8c0ca210",
+      "status": "COMPLETED",
+      "duration_minutes": "300",
+      "check_in_time": "2026-12-22 09:31:13.351316+00:00",
+      "check_out_time": "2026-12-22 14:32:10.056124+00:00"
+    }
+  ],
+  "db_point_transactions": [
+    {
+      "volunteer_profile_id": "81a09bf7-aa59-4780-9e70-2f520b0c33f3",
+      "event_id": "27199bd0-0d4e-4f3e-9c5d-b30442765047",
+      "related_transaction_id": null,
+      "event_points": "10.00",
+      "hour_points": "10.00",
+      "total_points": "20.00",
+      "hours_credited": "5.00",
+      "transaction_type": "EVENT_COMPLETION",
+      "awarded_by_user_id": "5bc497a8-47dc-455b-b079-040f39bf346d",
+      "reason": "Event completion award: QA School Mentoring Drive",
+      "cycle_year": "2026",
+      "created_at": "2026-12-22 14:32:10.138652+00:00",
+      "id": "856609de-7a9e-4882-b539-9951959342d3"
+    }
+  ],
+  "db_volunteer_achievements": [
+    {
+      "volunteer_profile_id": "81a09bf7-aa59-4780-9e70-2f520b0c33f3",
+      "achievement_id": "290b4b42-2350-407d-ba46-dec1aea3244e",
+      "awarded_at": "2026-12-22 14:29:40.178716+00:00",
+      "id": "28ea5dcc-5829-48b9-b8b7-e8db3aa98deb",
+      "achievement_value": "1.00",
+      "evaluation_period": "LIFETIME",
+      "evidence_metadata": "{\"trigger_source\": \"PROFILE_SYNC\", \"account_approved\": true}",
+      "status": "EARNED",
+      "revoked_at": null,
+      "revoked_by_user_id": null,
+      "revocation_reason": null,
+      "code": "BDG-01",
+      "title": "First Spark",
+      "tier": "STARTER"
+    },
+    {
+      "volunteer_profile_id": "81a09bf7-aa59-4780-9e70-2f520b0c33f3",
+      "achievement_id": "260af2f4-b1dc-4a89-bb37-af347305b206",
+      "awarded_at": "2026-12-22 14:32:10.175383+00:00",
+      "id": "e431295c-7ad9-4656-8850-a58800f1ad36",
+      "achievement_value": "1.00",
+      "evaluation_period": "LIFETIME",
+      "evidence_metadata": "{\"trigger_source\": \"EVENT_COMPLETION\", \"verified_events_count\": 1}",
+      "status": "EARNED",
+      "revoked_at": null,
+      "revoked_by_user_id": null,
+      "revocation_reason": null,
+      "code": "BDG-02",
+      "title": "Icebreaker",
+      "tier": "STARTER"
+    },
+    {
+      "volunteer_profile_id": "81a09bf7-aa59-4780-9e70-2f520b0c33f3",
+      "achievement_id": "fea36497-dc34-4170-bc74-8b087c1b0466",
+      "awarded_at": "2026-12-22 14:32:10.188647+00:00",
+      "id": "9ce6ef03-d0ec-402a-887c-c1cad64ff322",
+      "achievement_value": "5.00",
+      "evaluation_period": "LIFETIME",
+      "evidence_metadata": "{\"trigger_source\": \"EVENT_COMPLETION\", \"verified_hours\": \"5.00\"}",
+      "status": "EARNED",
+      "revoked_at": null,
+      "revoked_by_user_id": null,
+      "revocation_reason": null,
+      "code": "BDG-03",
+      "title": "Verified Changemaker",
+      "tier": "BRONZE"
+    }
+  ],
+  "db_notifications": [
+    {
+      "user_id": "f43c23a8-6d76-4eec-8117-05fd36fb96d5",
+      "title": "Badge Unlocked: First Spark",
+      "message": "Congratulations! You earned the Starter badge 'First Spark'.",
+      "type": "ACHIEVEMENT_UNLOCKED",
+      "action_url": "/achievements/290b4b42-2350-407d-ba46-dec1aea3244e",
+      "is_read": "False",
+      "read_at": null,
+      "created_at": "2026-12-22 14:29:40.201964+00:00",
+      "id": "64578c67-9204-42a6-a177-97854ae46107"
+    },
+    {
+      "user_id": "f43c23a8-6d76-4eec-8117-05fd36fb96d5",
+      "title": "Badge Unlocked: Icebreaker",
+      "message": "Congratulations! You earned the Starter badge 'Icebreaker'.",
+      "type": "ACHIEVEMENT_UNLOCKED",
+      "action_url": "/achievements/260af2f4-b1dc-4a89-bb37-af347305b206",
+      "is_read": "True",
+      "read_at": "2026-12-22 14:32:57.361246+00:00",
+      "created_at": "2026-12-22 14:32:10.179252+00:00",
+      "id": "08246ad1-85a1-4937-aee9-cbc92e4ac5c6"
+    },
+    {
+      "user_id": "f43c23a8-6d76-4eec-8117-05fd36fb96d5",
+      "title": "Badge Unlocked: Verified Changemaker",
+      "message": "Congratulations! You earned the Bronze badge 'Verified Changemaker'.",
+      "type": "ACHIEVEMENT_UNLOCKED",
+      "action_url": "/achievements/fea36497-dc34-4170-bc74-8b087c1b0466",
+      "is_read": "False",
+      "read_at": null,
+      "created_at": "2026-12-22 14:32:10.191354+00:00",
+      "id": "cf517978-0e8c-449d-9931-6047bfd80f1b"
+    }
+  ],
+  "db_duplicate_check_rows": 0,
+  "api_achievements_summary": {
+    "total_badges": 0,
+    "unlocked_codes": [],
+    "raw_keys": [
+      "detail"
+    ]
+  },
+  "api_notifications_count": 3
+}

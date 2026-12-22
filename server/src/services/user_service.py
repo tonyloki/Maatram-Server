@@ -19,6 +19,15 @@ class UserService:
         """Return profile information for current authenticated user."""
         return UserMeResponse.model_validate(user)
 
+    async def update_year_filter(
+        self, db: AsyncSession, user: User, cycle_year: int | None
+    ) -> UserMeResponse:
+        """Persist per-user independent global year filter preference."""
+        user.preferred_cycle_year = cycle_year
+        await db.commit()
+        await db.refresh(user)
+        return UserMeResponse.model_validate(user)
+
     async def list_active_sessions(
         self,
         db: AsyncSession,

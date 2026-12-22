@@ -183,7 +183,11 @@ export default function VolunteerNotificationsPage() {
                       href={n.action_url}
                       className="inline-flex items-center gap-1 text-xs font-bold text-primary-800 hover:text-primary-950 hover:underline"
                     >
-                      View Details <ArrowRight className="w-3.5 h-3.5" />
+                      {n.type === "ACHIEVEMENT_UNLOCKED" ||
+                      n.action_url.startsWith("/achievements/")
+                        ? "View Badge"
+                        : "View Details"}{" "}
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   )}
                   {!n.is_read && (

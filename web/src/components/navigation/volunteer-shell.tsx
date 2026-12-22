@@ -14,6 +14,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { VolunteerSidebar } from "@/components/navigation/volunteer-sidebar";
+import { GlobalYearSelect } from "@/components/navigation/global-year-select";
 import { Logo } from "@/components/ui/logo";
 import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
@@ -171,6 +172,7 @@ export function VolunteerShell({
         <header className="md:hidden sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#EFECE6] px-4 py-3 flex items-center justify-between shadow-2xs">
           <Logo width={115} height={48} />
           <div className="flex items-center gap-2">
+            <GlobalYearSelect compact />
             <Link
               href="/volunteer/notifications"
               className="relative p-2 rounded-xl text-[#4B5563] hover:bg-[#FAF8F5] transition-colors"
@@ -220,6 +222,7 @@ export function VolunteerShell({
           </div>
 
           <div className="flex items-center gap-4">
+            <GlobalYearSelect />
             <Link
               href="/volunteer/notifications"
               className="relative p-2 rounded-xl text-[#4B5563] hover:text-[#1F2421] hover:bg-white transition-colors"

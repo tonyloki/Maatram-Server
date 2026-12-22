@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { useYearFilter } from "@/lib/year-filter-context";
 import {
   RegistrationResponse,
   RegistrationListResponse,
@@ -32,6 +33,7 @@ export default function VolunteerActivityPage() {
   const [activeTab, setActiveTab] = useState<ActivityTab>("UPCOMING");
   const [registrations, setRegistrations] = useState<RegistrationResponse[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecordResponse[]>([]);
+  const { selectedYear } = useYearFilter();
   const [ledgerData, setLedgerData] = useState<PointLedgerResponse | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -43,9 +45,13 @@ export default function VolunteerActivityPage() {
     setError(null);
     try {
       const [regRes, attRes, ledRes] = await Promise.all([
-        apiClient<RegistrationListResponse>("/registrations/me", { params: { page: 1, page_size: 100 } }),
+        apiClient<RegistrationListResponse>("/registrations/me", {
+          params: { page: 1, page_size: 100, cycle_year: selectedYear },
+        }),
         apiClient<AttendanceListResponse>("/attendance/me", { params: { page: 1, page_size: 100 } }),
-        apiClient<PointLedgerResponse>("/gamification/ledger", { params: { page: 1, page_size: 50 } }),
+        apiClient<PointLedgerResponse>("/gamification/ledger", {
+          params: { page: 1, page_size: 50, cycle_year: selectedYear },
+        }),
       ]);
 
       setRegistrations(regRes.items || []);
@@ -58,7 +64,7 @@ export default function VolunteerActivityPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [selectedYear]);
 
   useEffect(() => {
     void loadData();

@@ -28,6 +28,9 @@ router = APIRouter(prefix="/registrations", tags=["Registrations"])
 async def get_my_registrations(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
+    cycle_year: int | None = Query(
+        default=None, ge=2020, le=2100, description="Filter by Asia/Kolkata calendar year"
+    ),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> RegistrationListResponse:
@@ -35,6 +38,7 @@ async def get_my_registrations(
     return await registration_service.get_my_registrations(
         db=db,
         requesting_user_id=current_user.id,
+        cycle_year=cycle_year,
         page=page,
         page_size=limit,
     )

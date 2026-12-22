@@ -24,10 +24,14 @@ class HomeRepository {
   }
 
   /// Fetch current cycle gamification impact summary
-  Future<GamificationSummaryModel> getGamificationSummary() async {
+  Future<GamificationSummaryModel> getGamificationSummary({int? cycleYear}) async {
     try {
-      final response =
-          await _apiClient.get<Map<String, dynamic>>('/gamification/summary');
+      final response = await _apiClient.get<Map<String, dynamic>>(
+        '/gamification/summary',
+        queryParameters: {
+          if (cycleYear != null) 'cycle_year': cycleYear,
+        },
+      );
       if (response.data != null) {
         return GamificationSummaryModel.fromJson(response.data!);
       }
@@ -39,13 +43,14 @@ class HomeRepository {
   }
 
   /// Fetch published upcoming volunteering opportunities
-  Future<List<EventModel>> getUpcomingEvents({int limit = 10}) async {
+  Future<List<EventModel>> getUpcomingEvents({int limit = 10, int? cycleYear}) async {
     final response = await _apiClient.get<Map<String, dynamic>>(
       '/events',
       queryParameters: {
         'status': 'PUBLISHED',
         'limit': limit,
         'page': 1,
+        if (cycleYear != null) 'cycle_year': cycleYear,
       },
     );
 

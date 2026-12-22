@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
+import { useYearFilter } from "@/lib/year-filter-context";
 import {
   VolunteerProfileResponse,
   GamificationSummaryResponse,
@@ -21,6 +22,7 @@ import { ProgressDonutCard } from "@/components/volunteer/dashboard/progress-don
 
 export default function VolunteerDashboardPage() {
   const { user } = useAuth();
+  const { selectedYear } = useYearFilter();
   const [profile, setProfile] = useState<VolunteerProfileResponse | null>(null);
   const [summary, setSummary] = useState<GamificationSummaryResponse | null>(null);
   const [upcomingRegs, setUpcomingRegs] = useState<RegistrationResponse[]>([]);
@@ -35,9 +37,15 @@ export default function VolunteerDashboardPage() {
       // Parallel fetches for profile, gamification summary, registrations, and published events
       const [profileData, summaryData, regData, eventsData] = await Promise.allSettled([
         apiClient<VolunteerProfileResponse>("/volunteers/me"),
-        apiClient<GamificationSummaryResponse>("/gamification/summary"),
-        apiClient<RegistrationListResponse>("/registrations/me", { params: { limit: 5 } }),
-        apiClient<EventListResponse>("/events", { params: { limit: 2 } }),
+        apiClient<GamificationSummaryResponse>("/gamification/summary", {
+          params: { cycle_year: selectedYear },
+        }),
+        apiClient<RegistrationListResponse>("/registrations/me", {
+          params: { limit: 5, cycle_year: selectedYear },
+        }),
+        apiClient<EventListResponse>("/events", {
+          params: { limit: 2, cycle_year: selectedYear },
+        }),
       ]);
 
       if (profileData.status === "fulfilled") {
@@ -58,7 +66,7 @@ export default function VolunteerDashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [selectedYear]);
 
   useEffect(() => {
     void loadDashboardData();

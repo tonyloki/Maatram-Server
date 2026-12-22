@@ -14,6 +14,7 @@ import {
   Building,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { useYearFilter } from "@/lib/year-filter-context";
 import { LeaderboardResponse, VolunteerProfileResponse } from "@/types";
 
 interface DisplayLeaderboardRow {
@@ -46,7 +47,7 @@ const CATEGORIES = [
 export default function VolunteerLeaderboardPage() {
   const currentYear = new Date().getFullYear();
   const [selectedCategory, setSelectedCategory] = useState("ALL");
-  const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+  const { selectedYear, setSelectedYear } = useYearFilter();
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardResponse | null>(null);
   const [currentVolunteer, setCurrentVolunteer] = useState<VolunteerProfileResponse | null>(null);
 

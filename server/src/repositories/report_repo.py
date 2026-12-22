@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from src.models.admin import AuditLog
 from src.models.attendance import AttendanceRecord
 from src.models.consent import ConsentRecord
-from src.models.events import Event, EventRegistration
+from src.models.events import EventRegistration
 from src.models.gamification import PointTransaction
 from src.models.reports import ReportExport
 from src.models.users import User
@@ -35,7 +35,9 @@ def _to_utc(dt: datetime | None) -> datetime | None:
 class ReportRepository:
     """Database persistence and SQL aggregation repository for Administrative Dashboards and Reports."""
 
-    async def get_admin_dashboard_metrics(self, db: AsyncSession) -> dict[str, Any]:
+    async def get_admin_dashboard_metrics(
+        self, db: AsyncSession, cycle_year: int | None = None
+    ) -> dict[str, Any]:
         """Aggregate real database statistics for administrative dashboard using consolidated CTE query."""
         import json
 
@@ -43,6 +45,30 @@ class ReportRepository:
         bind = db.get_bind()
         is_sqlite = bind and "sqlite" in bind.dialect.name
         json_agg = "json_group_object" if is_sqlite else "json_object_agg"
+
+        params: dict[str, Any] = {}
+        ev_filter = ""
+        reg_filter = ""
+        pt_filter = ""
+        if cycle_year is not None:
+            from src.services.achievement_engine import _get_tz
+
+            ist = _get_tz("Asia/Kolkata")
+            yr_start_dt = datetime(cycle_year, 1, 1, tzinfo=ist).astimezone(UTC)
+            yr_end_dt = datetime(cycle_year + 1, 1, 1, tzinfo=ist).astimezone(UTC)
+            if is_sqlite:
+                params["yr_start"] = yr_start_dt.replace(tzinfo=None).strftime(
+                    "%Y-%m-%d %H:%M:%S.%f"
+                )
+                params["yr_end"] = yr_end_dt.replace(tzinfo=None).strftime(
+                    "%Y-%m-%d %H:%M:%S.%f"
+                )
+            else:
+                params["yr_start"] = yr_start_dt
+                params["yr_end"] = yr_end_dt
+            ev_filter = "WHERE start_time >= :yr_start AND start_time < :yr_end"
+            reg_filter = "WHERE created_at >= :yr_start AND created_at < :yr_end"
+            pt_filter = "WHERE created_at >= :yr_start AND created_at < :yr_end"
 
         consolidated_sql = text(f"""
             SELECT
@@ -58,16 +84,16 @@ class ReportRepository:
               (SELECT count(*) FROM volunteer_applications WHERE status = 'APPROVED') AS approved_applications,
               (SELECT count(*) FROM volunteer_applications WHERE status = 'REJECTED') AS rejected_applications,
               (SELECT count(*) FROM volunteer_applications) AS total_applications,
-              (SELECT count(*) FROM events) AS total_events,
+              (SELECT count(*) FROM events {ev_filter}) AS total_events,
               (SELECT {json_agg}(coalesce(status, 'OTHER'), count) FROM (
-                  SELECT status, count(*) as count FROM events GROUP BY status
+                  SELECT status, count(*) as count FROM events {ev_filter} GROUP BY status
               ) s) AS event_status_counts,
-              (SELECT count(*) FROM event_registrations) AS total_registrations,
-              (SELECT coalesce(sum(hours_credited), 0.00) FROM point_transactions) AS total_hours,
-              (SELECT coalesce(sum(total_points), 0.00) FROM point_transactions) AS total_points;
+              (SELECT count(*) FROM event_registrations {reg_filter}) AS total_registrations,
+              (SELECT coalesce(sum(hours_credited), 0.00) FROM point_transactions {pt_filter}) AS total_hours,
+              (SELECT coalesce(sum(total_points), 0.00) FROM point_transactions {pt_filter}) AS total_points;
         """)
 
-        metrics_res = await db.execute(consolidated_sql)
+        metrics_res = await db.execute(consolidated_sql, params)
         row = metrics_res.mappings().one()
 
         def _parse_json_dict(val: Any) -> dict[str, Any]:

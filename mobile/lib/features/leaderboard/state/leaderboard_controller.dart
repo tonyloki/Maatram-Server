@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/leaderboard_model.dart';
 import '../data/leaderboard_repository.dart';
 
@@ -32,8 +33,12 @@ class LeaderboardState {
 
 final leaderboardControllerProvider =
     StateNotifierProvider<LeaderboardController, LeaderboardState>((ref) {
+  final userId = ref.watch(authControllerProvider.select((s) => s.session?.userId));
   final repo = ref.watch(leaderboardRepositoryProvider);
-  return LeaderboardController(leaderboardRepository: repo);
+  return LeaderboardController(
+    leaderboardRepository: repo,
+    loadOnInit: userId != null,
+  );
 });
 
 class LeaderboardController extends StateNotifier<LeaderboardState> {

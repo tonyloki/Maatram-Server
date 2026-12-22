@@ -362,6 +362,7 @@ class MyActivityScreen extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(
                     horizontal: MaatramSpacing.md, vertical: 5),
                 child: _PastActivityCard(
+                  attendance: a,
                   title: a.eventTitle ?? 'Volunteering Session',
                   categoryDisplay: 'Volunteering',
                   categoryIcon: Icons.volunteer_activism_rounded,
@@ -392,6 +393,7 @@ class MyActivityScreen extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(
                     horizontal: MaatramSpacing.md, vertical: 5),
                 child: _PastActivityCard(
+                  attendance: a,
                   title: a.eventTitle ?? 'Volunteering Session',
                   categoryDisplay: 'Volunteering',
                   categoryIcon: Icons.volunteer_activism_rounded,
@@ -681,8 +683,7 @@ class _UpcomingActivityCard extends StatelessWidget {
           child: GestureDetector(
             onTap: () {
               context.push(
-                RouteNames.activityDetailsPath
-                    .replaceAll(':id', 'activity-record'),
+                RouteNames.eventDetailsPath.replaceAll(':id', event.id),
               );
             },
             child: Container(
@@ -908,6 +909,7 @@ class _UpcomingActivityCard extends StatelessWidget {
 
 /// Card representation for Past Activities faithful to `ref_03_my_activity.jpg`
 class _PastActivityCard extends StatelessWidget {
+  final AttendanceModel attendance;
   final String title;
   final String categoryDisplay;
   final IconData categoryIcon;
@@ -916,6 +918,7 @@ class _PastActivityCard extends StatelessWidget {
   final String timeText;
 
   const _PastActivityCard({
+    required this.attendance,
     required this.title,
     required this.categoryDisplay,
     required this.categoryIcon,
@@ -936,8 +939,8 @@ class _PastActivityCard extends StatelessWidget {
           child: GestureDetector(
             onTap: () {
               context.push(
-                RouteNames.activityDetailsPath
-                    .replaceAll(':id', 'activity-record'),
+                RouteNames.activityDetailsPath.replaceAll(':id', attendance.id),
+                extra: attendance,
               );
             },
             child: Container(

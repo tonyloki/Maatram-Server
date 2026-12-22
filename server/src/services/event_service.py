@@ -164,14 +164,28 @@ class EventService:
         from_date: datetime | None = None,
         to_date: datetime | None = None,
         search: str | None = None,
+        cycle_year: int | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> EventListResponse:
         """List events with role-governed visibility and multi-field filters."""
+        if cycle_year is not None:
+            from datetime import UTC, timedelta
+
+            from src.services.achievement_engine import _get_tz
+
+            ist = _get_tz("Asia/Kolkata")
+            yr_start = datetime(cycle_year, 1, 1, tzinfo=ist).astimezone(UTC)
+            yr_end = datetime(cycle_year + 1, 1, 1, tzinfo=ist).astimezone(UTC) - timedelta(
+                microseconds=1
+            )
+            from_date = max(from_date, yr_start) if from_date else yr_start
+            to_date = min(to_date, yr_end) if to_date else yr_end
+
         is_admin = current_user.role in ("ADMIN", "SUPER_ADMIN")
         cache_key = (
             f"events:pub:{status or 'all'}:{category or 'all'}:{mode or 'all'}:"
-            f"{page}:{page_size}:{search or 'none'}"
+            f"{cycle_year or 'all'}:{page}:{page_size}:{search or 'none'}"
         )
         if not is_admin:
             cached_result = await cache.get(cache_key)

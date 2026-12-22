@@ -702,6 +702,7 @@ class RegistrationService:
         self,
         db: AsyncSession,
         requesting_user_id: uuid.UUID,
+        cycle_year: int | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> RegistrationListResponse:
@@ -711,8 +712,22 @@ class RegistrationService:
             raise NotFoundException("Volunteer profile not found.")
 
         skip = (page - 1) * page_size
+        start_after: datetime | None = None
+        start_before: datetime | None = None
+        if cycle_year is not None:
+            from src.services.achievement_engine import _get_tz
+
+            ist = _get_tz("Asia/Kolkata")
+            start_after = datetime(cycle_year, 1, 1, tzinfo=ist).astimezone(UTC)
+            start_before = datetime(cycle_year + 1, 1, 1, tzinfo=ist).astimezone(UTC)
+
         items, total = await registration_repository.list_by_volunteer(
-            db=db, volunteer_profile_id=volunteer.id, skip=skip, limit=page_size
+            db=db,
+            volunteer_profile_id=volunteer.id,
+            skip=skip,
+            limit=page_size,
+            start_after=start_after,
+            start_before=start_before,
         )
 
         total_pages = (total + page_size - 1) // page_size if total > 0 else 1

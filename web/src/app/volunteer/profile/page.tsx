@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, Suspense } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   User,
   Shield,
@@ -33,6 +34,7 @@ import {
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { useYearFilter } from "@/lib/year-filter-context";
 import {
   VolunteerProfileResponse,
   ConsentResponse,
@@ -50,13 +52,26 @@ function LinkedinIcon(props: React.SVGProps<SVGSVGElement>) {
   );
 }
 
+function resolveBadgeAssetSrc(iconUrl?: string): string {
+  const file = (iconUrl || "").split("/").pop() || "";
+  if (file.endsWith(".png")) {
+    return `/assets/badges/${file}`;
+  }
+  return "/assets/badges/01_first_spark_starter.png";
+}
+
 function ProfileContent() {
   const { user } = useAuth();
+  const { selectedYear } = useYearFilter();
   const [profile, setProfile] = useState<VolunteerProfileResponse | null>(null);
   const [consent, setConsent] = useState<ConsentResponse | null>(null);
   const [gamification, setGamification] = useState<GamificationSummaryResponse | null>(null);
-  const [_achievements, setAchievements] = useState<AchievementBadge[]>([]);
+  const [achievements, setAchievements] = useState<AchievementBadge[]>([]);
+  const [achievementsEarned, setAchievementsEarned] = useState(0);
+  const [achievementsTotal, setAchievementsTotal] = useState(0);
+  const [achievementsError, setAchievementsError] = useState<string | null>(null);
 
+  const [isLoadingAchievements, setIsLoadingAchievements] = useState(true);
   const [_isLoading, setIsLoading] = useState(true);
   const [_error, setError] = useState<string | null>(null);
 
@@ -98,23 +113,36 @@ function ProfileContent() {
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
+    setIsLoadingAchievements(true);
     setError(null);
+    setAchievementsError(null);
     try {
       const [profRes, conRes, gamRes, achRes] = await Promise.all([
         apiClient<VolunteerProfileResponse>("/volunteers/me"),
         apiClient<ConsentResponse>("/consent/me").catch(() => null),
-        apiClient<GamificationSummaryResponse>("/gamification/summary").catch(() => null),
-        apiClient<VolunteerAchievementsListResponse>("/achievements").catch(() => ({
-          items: [],
-          total_earned: 0,
-          total_available: 0,
-        })),
+        apiClient<GamificationSummaryResponse>("/gamification/summary", {
+          params: { cycle_year: selectedYear },
+        }).catch(() => null),
+        apiClient<VolunteerAchievementsListResponse>("/gamification/achievements/me", {
+          params: { cycle_year: selectedYear },
+        }).catch((err: unknown) => {
+          setAchievementsError(
+            err instanceof Error ? err.message : "Unable to load achievements."
+          );
+          return {
+            items: [],
+            total_earned: 0,
+            total_available: 0,
+          };
+        }),
       ]);
 
       setProfile(profRes);
       setConsent(conRes);
       setGamification(gamRes);
       setAchievements(achRes.items || []);
+      setAchievementsEarned(achRes.total_earned || 0);
+      setAchievementsTotal(achRes.total_available || (achRes.items || []).length);
 
       if (profRes.first_name) setFirstName(profRes.first_name);
       if (profRes.last_name) setLastName(profRes.last_name);
@@ -132,8 +160,9 @@ function ProfileContent() {
       setError("Unable to load profile data. Showing verified view.");
     } finally {
       setIsLoading(false);
+      setIsLoadingAchievements(false);
     }
-  }, []);
+  }, [selectedYear]);
 
   useEffect(() => {
     void loadData();
@@ -1031,60 +1060,135 @@ function ProfileContent() {
 
             {/* TAB 4: ACHIEVEMENTS COMPLETE GALLERY */}
             {activeTab === "achievements" && (
-              <div className="space-y-4 animate-in fade-in-50 duration-200">
-                <div className="flex items-center justify-between pb-2 border-b border-[#EFECE6]">
+              <div className="space-y-5 animate-in fade-in-50 duration-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#EFECE6]">
                   <div>
-                    <h4 className="text-sm font-extrabold text-[#1F2421]">Volunteer Milestone Badges</h4>
-                    <p className="text-xs text-[#6B7280]">Milestones earned through verified service hours and drives.</p>
+                    <h4 className="text-sm font-extrabold text-[#1F2421]">
+                      Volunteer Digital Badges ({selectedYear} Progress)
+                    </h4>
+                    <p className="text-xs text-[#6B7280]">
+                      Lifetime milestones remain unlocked across years; annual &amp; period progress
+                      reflects {selectedYear}.
+                    </p>
                   </div>
-                  <div className="text-xs font-bold text-[#D97706] bg-[#FEF3C7] px-3 py-1 rounded-full">
-                    3 of 4 Badges Unlocked
+                  <div className="text-xs font-bold text-[#946C00] bg-[#FFF8E7] border border-[#F5B817]/40 px-3 py-1 rounded-full self-start sm:self-auto">
+                    {achievementsEarned} of {achievementsTotal || achievements.length} Badges Unlocked
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {[
-                    {
-                      name: "First Contribution",
-                      sub: "Earned 7 Nov 2026",
-                      svg: "/assets/maatram/gamification/badge-first-step.svg",
-                      unlocked: true,
-                    },
-                    {
-                      name: "Community Mentor",
-                      sub: "Earned 14 Nov 2026",
-                      svg: "/assets/maatram/gamification/badge-mentor-star.svg",
-                      unlocked: true,
-                    },
-                    {
-                      name: "Consistent Volunteer",
-                      sub: "Earned 20 Nov 2026",
-                      svg: "/assets/maatram/gamification/badge-century-club.svg",
-                      unlocked: true,
-                    },
-                    {
-                      name: "Century Champion",
-                      sub: "100 Service Hours",
-                      svg: "/assets/maatram/gamification/badge-super-volunteer.svg",
-                      unlocked: false,
-                    },
-                  ].map((b) => (
-                    <div
-                      key={b.name}
-                      className={`p-3 rounded-2xl border text-center flex flex-col items-center justify-between ${
-                        b.unlocked ? "bg-white border-[#EFECE6] shadow-2xs" : "bg-gray-50 border-gray-200 opacity-60"
-                      }`}
+                {isLoadingAchievements ? (
+                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#6B7280]">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#F5B817]" />
+                    Loading your achievements...
+                  </div>
+                ) : achievementsError ? (
+                  <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between">
+                    <span>{achievementsError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void loadData()}
+                      className="px-3 py-1 rounded-lg bg-white border border-red-200 font-bold"
                     >
-                      <div className="w-14 h-14 relative my-1">
-                        <Image src={b.svg} alt={b.name} fill className="object-contain" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-extrabold text-[#1F2421]">{b.name}</p>
-                        <p className="text-[10px] text-[#6B7280]">{b.sub}</p>
-                      </div>
+                      Retry
+                    </button>
+                  </div>
+                ) : achievements.length === 0 ? (
+                  <div className="p-8 rounded-2xl bg-[#FAF8F5] border border-[#EFECE6] text-center text-xs text-[#6B7280]">
+                    No achievement definitions available yet.
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    {/* Tier Summary */}
+                    <div className="flex flex-wrap gap-2">
+                      {["STARTER", "BRONZE", "SILVER", "GOLD", "PLATINUM"].map((tier) => {
+                        const count = achievements.filter(
+                          (b) => b.is_earned && (b.tier || "").toUpperCase() === tier
+                        ).length;
+                        return (
+                          <span
+                            key={tier}
+                            className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#FAF8F5] border border-[#EFECE6] text-[#1F2421]"
+                          >
+                            {tier}: {count}
+                          </span>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
+
+                    {/* Category-wise Grid */}
+                    {Array.from(new Set(achievements.map((a) => a.category))).map((category) => {
+                      const catItems = achievements.filter((a) => a.category === category);
+                      return (
+                        <div key={category} className="space-y-2.5">
+                          <h5 className="text-xs font-extrabold uppercase tracking-wider text-[#6B7280]">
+                            {category}
+                          </h5>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                            {catItems.map((b) => (
+                              <Link
+                                key={b.id}
+                                href={`/achievements/${b.id}`}
+                                className={`p-3.5 rounded-2xl border text-center flex flex-col items-center justify-between gap-2 transition-all hover:border-[#F5B817] ${
+                                  b.is_earned
+                                    ? "bg-white border-[#EFECE6] shadow-2xs"
+                                    : "bg-[#FAF8F5] border-[#EFECE6] opacity-80"
+                                }`}
+                              >
+                                <div className="w-16 h-16 relative my-1">
+                                  <img
+                                    src={resolveBadgeAssetSrc(b.icon_url)}
+                                    alt={b.title}
+                                    className={`w-full h-full object-contain ${
+                                      b.is_earned ? "" : "grayscale opacity-60"
+                                    }`}
+                                  />
+                                </div>
+                                <div className="w-full space-y-1">
+                                  <div className="flex items-center justify-center gap-1">
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FAF8F5] border border-[#EFECE6] text-[#6B7280]">
+                                      {b.tier || "BADGE"}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs font-extrabold text-[#1F2421] line-clamp-1">
+                                    {b.title}
+                                  </p>
+                                  <p className="text-[10px] text-[#6B7280] line-clamp-2">
+                                    {b.description}
+                                  </p>
+                                  {b.is_earned && b.awarded_at ? (
+                                    <p className="text-[10px] font-bold text-emerald-700 pt-0.5">
+                                      Earned{" "}
+                                      {new Date(b.awarded_at).toLocaleDateString("en-IN", {
+                                        day: "numeric",
+                                        month: "short",
+                                        year: "numeric",
+                                      })}
+                                    </p>
+                                  ) : (
+                                    <div className="pt-1 space-y-1">
+                                      <div className="h-1.5 w-full rounded-full bg-white border border-[#EFECE6] overflow-hidden">
+                                        <div
+                                          className="h-full bg-[#F5B817] rounded-full"
+                                          style={{
+                                            width: `${Math.min(100, Math.max(0, b.progress_percent ?? 0))}%`,
+                                          }}
+                                        />
+                                      </div>
+                                      <p className="text-[10px] font-medium text-[#6B7280]">
+                                        {b.current_value ?? 0} / {b.criteria_threshold}{" "}
+                                        {b.target_unit || ""}
+                                      </p>
+                                    </div>
+                                  )}
+                                </div>
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1247,64 +1351,58 @@ function ProfileContent() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="rounded-2xl bg-[#FAF8F5] border border-[#EFECE6] p-2.5 text-center flex flex-col items-center justify-between shadow-2xs hover:shadow-xs transition-shadow">
-                    <div className="w-12 h-12 relative mb-1">
-                      <Image
-                        src="/assets/maatram/gamification/badge-first-step.svg"
-                        alt="First Contribution"
-                        fill
-                        className="object-contain"
-                      />
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-extrabold text-[#1F2421] leading-tight">
-                        First Contribution
-                      </p>
-                      <p className="text-[9px] text-[#6B7280] font-medium mt-0.5">
-                        Earned on 7 Nov 2026
-                      </p>
-                    </div>
+                {isLoadingAchievements ? (
+                  <div className="py-8 flex items-center justify-center text-xs text-[#6B7280]">
+                    Loading achievements...
                   </div>
-
-                  <div className="rounded-2xl bg-[#FAF8F5] border border-[#EFECE6] p-2.5 text-center flex flex-col items-center justify-between shadow-2xs hover:shadow-xs transition-shadow">
-                    <div className="w-12 h-12 relative mb-1">
-                      <Image
-                        src="/assets/maatram/gamification/badge-mentor-star.svg"
-                        alt="Community Mentor"
-                        fill
-                        className="object-contain"
-                      />
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-extrabold text-[#1F2421] leading-tight">
-                        Community Mentor
-                      </p>
-                      <p className="text-[9px] text-[#6B7280] font-medium mt-0.5">
-                        Earned on 14 Nov 2026
-                      </p>
-                    </div>
+                ) : achievements.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-[#6B7280]">
+                    Complete onboarding and events to start unlocking digital badges.
                   </div>
-
-                  <div className="rounded-2xl bg-[#FAF8F5] border border-[#EFECE6] p-2.5 text-center flex flex-col items-center justify-between shadow-2xs hover:shadow-xs transition-shadow">
-                    <div className="w-12 h-12 relative mb-1">
-                      <Image
-                        src="/assets/maatram/gamification/badge-century-club.svg"
-                        alt="Consistent Volunteer"
-                        fill
-                        className="object-contain"
-                      />
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-extrabold text-[#1F2421] leading-tight">
-                        Consistent Volunteer
-                      </p>
-                      <p className="text-[9px] text-[#6B7280] font-medium mt-0.5">
-                        Earned on 20 Nov 2026
-                      </p>
-                    </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {[
+                      ...achievements.filter((b) => b.is_earned),
+                      ...achievements.filter((b) => !b.is_earned),
+                    ]
+                      .slice(0, 3)
+                      .map((b) => (
+                        <Link
+                          key={b.id}
+                          href={`/achievements/${b.id}`}
+                          className={`rounded-2xl border p-2.5 text-center flex flex-col items-center justify-between shadow-2xs hover:border-[#F5B817] transition-all ${
+                            b.is_earned
+                              ? "bg-[#FAF8F5] border-[#EFECE6]"
+                              : "bg-gray-50 border-gray-200 opacity-70"
+                          }`}
+                        >
+                          <div className="w-12 h-12 relative mb-1">
+                            <img
+                              src={resolveBadgeAssetSrc(b.icon_url)}
+                              alt={b.title}
+                              className={`w-full h-full object-contain ${
+                                b.is_earned ? "" : "grayscale opacity-60"
+                              }`}
+                            />
+                          </div>
+                          <div>
+                            <p className="text-[11px] font-extrabold text-[#1F2421] leading-tight line-clamp-1">
+                              {b.title}
+                            </p>
+                            <p className="text-[9px] text-[#6B7280] font-medium mt-0.5">
+                              {b.is_earned && b.awarded_at
+                                ? `Earned ${new Date(b.awarded_at).toLocaleDateString("en-IN", {
+                                    day: "numeric",
+                                    month: "short",
+                                    year: "numeric",
+                                  })}`
+                                : `${b.progress_percent ?? 0}% complete`}
+                            </p>
+                          </div>
+                        </Link>
+                      ))}
                   </div>
-                </div>
+                )}
               </div>
             </div>
           </div>

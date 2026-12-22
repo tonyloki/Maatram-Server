@@ -1,0 +1,12 @@
+{
+  "admin_id": "5bc497a8-47dc-455b-b079-040f39bf346d",
+  "admin_email": "qa_admin@example.com",
+  "vol1_id": "f43c23a8-6d76-4eec-8117-05fd36fb96d5",
+  "vol1_email": "qa_vol1@example.com",
+  "vp1_id": "81a09bf7-aa59-4780-9e70-2f520b0c33f3",
+  "vol2_id": "d4177986-fe2e-4574-86ff-49315744878c",
+  "vol2_email": "qa_vol2@example.com",
+  "vp2_id": "e3d83cd5-fcc6-4a8f-a964-cff9163f3b1a",
+  "event_id": "27199bd0-0d4e-4f3e-9c5d-b30442765047",
+  "event_title": "QA School Mentoring Drive"
+}

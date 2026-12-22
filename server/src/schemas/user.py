@@ -3,7 +3,13 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class YearFilterPreferenceRequest(BaseModel):
+    """Per-user global calendar-year filter preference."""
+
+    cycle_year: int | None = Field(default=None, ge=2020, le=2100)
 
 
 class SessionResponse(BaseModel):
@@ -32,5 +38,6 @@ class UserMeResponse(BaseModel):
     status: str
     is_active: bool
     last_login_at: datetime | None
+    preferred_cycle_year: int | None = None
     created_at: datetime
     updated_at: datetime

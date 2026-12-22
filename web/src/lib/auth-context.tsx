@@ -30,6 +30,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: data.email,
         role: data.role,
         status: data.status,
+        preferred_cycle_year: data.preferred_cycle_year ?? null,
       });
     } catch {
       setUser(null);
@@ -52,6 +53,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             email: data.email,
             role: data.role,
             status: data.status,
+            preferred_cycle_year: data.preferred_cycle_year ?? null,
           });
         }
       } catch {

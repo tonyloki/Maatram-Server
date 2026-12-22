@@ -15,6 +15,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { useYearFilter } from "@/lib/year-filter-context";
 import { EventResponse, EventListResponse } from "@/types";
 
 export default function AdminEventsPage() {
@@ -24,6 +25,7 @@ export default function AdminEventsPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters
+  const { selectedYear } = useYearFilter();
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
@@ -37,6 +39,7 @@ export default function AdminEventsPage() {
       if (statusFilter !== "ALL") params.append("status", statusFilter);
       if (categoryFilter !== "ALL") params.append("category", categoryFilter);
       if (search.trim()) params.append("search", search.trim());
+      params.append("cycle_year", String(selectedYear));
       params.append("page", "1");
       params.append("limit", "50");
 
@@ -49,7 +52,7 @@ export default function AdminEventsPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, categoryFilter, search]);
+  }, [statusFilter, categoryFilter, search, selectedYear]);
 
   useEffect(() => {
     void fetchEvents();

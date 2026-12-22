@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:maatram_mobile/core/models/achievement_model.dart';
+import 'package:maatram_mobile/core/models/notification_model.dart';
 import 'package:maatram_mobile/features/gamification/data/gamification_repository.dart';
 import 'package:maatram_mobile/features/gamification/presentation/achievement_detail_screen.dart';
 import 'package:maatram_mobile/features/gamification/presentation/achievements_screen.dart';
+import 'package:maatram_mobile/features/more/presentation/notification_details_screen.dart';
 import 'package:mocktail/mocktail.dart';
 
 class MockGamificationRepository extends Mock
@@ -196,5 +198,61 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Badge not found.'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets(
+      'NotificationDetailsScreen shows View Badge and navigates to /achievements/:id',
+      (tester) async {
+    final mockRepo = MockGamificationRepository();
+    final model = _build19BadgesModel();
+    when(() => mockRepo.getAchievementDetail('BDG-01',
+            cycleYear: any(named: 'cycleYear')))
+        .thenAnswer((_) async => model.items.first);
+
+    final notif = NotificationModel(
+      id: 'n-1',
+      userId: 'u-1',
+      title: 'Badge Unlocked: First Spark',
+      message: 'Congratulations! You earned First Spark.',
+      type: 'ACHIEVEMENT_UNLOCKED',
+      actionUrl: '/achievements/BDG-01',
+      isRead: false,
+      createdAt: DateTime(2026, 4, 10, 12, 0),
+    );
+
+    final router = GoRouter(
+      initialLocation: '/notifications/n-1',
+      routes: [
+        GoRoute(
+          path: '/notifications/:id',
+          builder: (_, state) => NotificationDetailsScreen(
+            notificationId: state.pathParameters['id'] ?? '',
+            notification: notif,
+          ),
+        ),
+        GoRoute(
+          path: '/achievements/:id',
+          builder: (_, state) => AchievementDetailScreen(
+              badgeId: state.pathParameters['id'] ?? ''),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          gamificationRepositoryProvider.overrideWithValue(mockRepo),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('View Badge'), findsOneWidget);
+    await tester.tap(find.text('View Badge'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Badge Details'), findsOneWidget);
+    expect(find.text('First Spark'), findsOneWidget);
   });
 }

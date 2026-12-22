@@ -79,9 +79,11 @@ class ReportService:
     def __init__(self, repo: ReportRepository | None = None) -> None:
         self.repo = repo or report_repository
 
-    async def get_admin_dashboard(self, db: AsyncSession) -> AdminDashboardResponse:
+    async def get_admin_dashboard(
+        self, db: AsyncSession, cycle_year: int | None = None
+    ) -> AdminDashboardResponse:
         """Fetch unified admin dashboard statistics."""
-        data = await self.repo.get_admin_dashboard_metrics(db)
+        data = await self.repo.get_admin_dashboard_metrics(db, cycle_year=cycle_year)
         return AdminDashboardResponse.model_validate(data)
 
     async def get_student_contributions_report(

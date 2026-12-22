@@ -37,6 +37,7 @@ export interface UserSummary {
   email: string;
   role: UserRole;
   status: UserStatus;
+  preferred_cycle_year?: number | null;
 }
 
 export interface UserMeResponse {
@@ -44,6 +45,7 @@ export interface UserMeResponse {
   email: string;
   role: UserRole;
   status: UserStatus;
+  preferred_cycle_year?: number | null;
   is_active: boolean;
   last_login_at: string | null;
   created_at: string;
@@ -489,11 +491,19 @@ export interface AchievementBadge {
   description: string;
   icon_url: string;
   category: string;
+  tier?: string;
   criteria_type: string;
   criteria_threshold: number | string;
+  target_unit?: string;
+  evaluation_scope?: string;
+  current_value?: number | string | null;
+  progress_percent?: number;
   is_active: boolean;
   is_earned: boolean;
   awarded_at?: string | null;
+  evaluation_period?: string | null;
+  evidence_metadata?: Record<string, unknown>;
+  status?: string | null;
 }
 
 export interface VolunteerAchievementsListResponse {

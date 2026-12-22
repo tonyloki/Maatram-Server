@@ -49,9 +49,12 @@ router = APIRouter(prefix="/admin", tags=["Administration & Reporting"])
 async def get_admin_dashboard(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
+    cycle_year: int | None = Query(
+        default=None, ge=2020, le=2100, description="Filter metrics by Asia/Kolkata calendar year"
+    ),
 ) -> AdminDashboardResponse:
     """Retrieve comprehensive live statistics across volunteers, applications, events, and engagement."""
-    return await report_service.get_admin_dashboard(db)
+    return await report_service.get_admin_dashboard(db, cycle_year=cycle_year)
 
 
 # Six Production Reports

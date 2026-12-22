@@ -14,7 +14,7 @@ from src.api.deps import (
 )
 from src.models.users import User, UserSession
 from src.schemas.auth import MessageResponse
-from src.schemas.user import SessionResponse, UserMeResponse
+from src.schemas.user import SessionResponse, UserMeResponse, YearFilterPreferenceRequest
 from src.services.user_service import user_service
 
 router = APIRouter(prefix="/users", tags=["Users & Sessions"])
@@ -31,6 +31,22 @@ async def get_me(
 ) -> UserMeResponse:
     """Return identity and status attributes of current authenticated user."""
     return await user_service.get_me(current_user)
+
+
+@router.patch(
+    "/me/year-filter",
+    status_code=status.HTTP_200_OK,
+    response_model=UserMeResponse,
+    dependencies=[Depends(verify_csrf)],
+    summary="Persist authenticated user's global calendar-year filter preference",
+)
+async def update_year_filter(
+    payload: YearFilterPreferenceRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UserMeResponse:
+    """Update the caller's own preferred_cycle_year without affecting any other user."""
+    return await user_service.update_year_filter(db, current_user, payload.cycle_year)
 
 
 @router.get(

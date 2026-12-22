@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../app/router/route_names.dart';
+import '../../../../core/state/year_filter_provider.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/theme/spacing.dart';
 import '../../../../core/widgets/layout/avatar.dart';
@@ -8,7 +10,7 @@ import '../../../../core/widgets/layout/avatar.dart';
 /// Top App Bar / Header component for the Volunteer Home Screen.
 /// Displays official Maatram brand identity, interactive notification bell with unread badge,
 /// and quick-access profile avatar.
-class HomeHeader extends StatelessWidget {
+class HomeHeader extends ConsumerWidget {
   final int unreadCount;
   final String volunteerName;
   final String? avatarUrl;
@@ -21,7 +23,10 @@ class HomeHeader extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final selectedYear = ref.watch(yearFilterProvider);
+    final currentYear = DateTime.now().year;
+    final years = [currentYear - 2, currentYear - 1, currentYear, currentYear + 1];
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: MaatramSpacing.md,
@@ -59,10 +64,41 @@ class HomeHeader extends StatelessWidget {
             ),
           ),
 
-          // 2. Action Icons: Notification Bell & Profile Avatar
+          // 2. Action Icons: Year Filter, Notification Bell & Profile Avatar
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: MaatramColors.warmBorder),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<int>(
+                    value: years.contains(selectedYear) ? selectedYear : currentYear,
+                    isDense: true,
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                        size: 16, color: MaatramColors.deepNavy),
+                    style: const TextStyle(
+                      fontFamily: 'Roboto',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: MaatramColors.deepNavy,
+                    ),
+                    items: years
+                        .map((y) => DropdownMenuItem(value: y, child: Text('$y')))
+                        .toList(),
+                    onChanged: (y) {
+                      if (y != null) {
+                        ref.read(yearFilterProvider.notifier).setYear(y);
+                      }
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
               // Notification Bell with Badge
               Stack(
                 clipBehavior: Clip.none,

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { AdminSidebar } from "@/components/navigation/admin-sidebar";
+import { GlobalYearSelect } from "@/components/navigation/global-year-select";
 import { Logo } from "@/components/ui/logo";
 import { useAuth } from "@/lib/auth-context";
 
@@ -85,6 +86,7 @@ export function AdminShell({
         <header className="md:hidden sticky top-0 z-40 bg-[#16171A] border-b border-charcoal-800 px-4 py-3 flex items-center justify-between text-white shadow-md">
           <Logo width={100} height={45} href="/admin/dashboard" />
           <div className="flex items-center gap-2">
+            <GlobalYearSelect compact />
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="p-2 rounded-xl text-charcoal-300 hover:bg-charcoal-800 transition-colors"
@@ -124,6 +126,7 @@ export function AdminShell({
           </div>
 
           <div className="flex items-center gap-4">
+            <GlobalYearSelect />
             <Link
               href="/admin/audit-logs"
               className="relative p-2 rounded-xl text-charcoal-600 hover:text-charcoal-950 hover:bg-charcoal-100/70 transition-colors"

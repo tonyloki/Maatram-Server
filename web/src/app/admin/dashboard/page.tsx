@@ -17,12 +17,13 @@ import {
   Award,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { useYearFilter } from "@/lib/year-filter-context";
 import { AdminDashboardResponse } from "@/types";
 import { fadeInUp, staggerContainer } from "@/lib/animations";
 
 export default function AdminDashboardPage() {
+  const { selectedYear, setSelectedYear } = useYearFilter();
   const [data, setData] = useState<AdminDashboardResponse | null>(null);
-  const [selectedYear, setSelectedYear] = useState<number>(2025);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState<number>(0);
@@ -30,7 +31,9 @@ export default function AdminDashboardPage() {
   const loadDashboard = useCallback(async () => {
     setError(null);
     try {
-      const res = await apiClient<AdminDashboardResponse>("/admin/dashboard");
+      const res = await apiClient<AdminDashboardResponse>("/admin/dashboard", {
+        params: { cycle_year: selectedYear },
+      });
       setData(res);
       setNow(Date.now());
     } catch (err: unknown) {
@@ -39,7 +42,7 @@ export default function AdminDashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [selectedYear]);
 
   useEffect(() => {
     void loadDashboard();

@@ -84,3 +84,6 @@ class GamificationRepository {
     return null;
   }
 }
+
+/// Incrementing this provider triggers automatic achievement refetch across mounted Profile/Me views.
+final achievementsRefreshProvider = StateProvider<int>((ref) => 0);

@@ -14,6 +14,7 @@ from src.schemas.notification import (
     MarkAllReadResponse,
     MarkReadResponse,
     NotificationListResponse,
+    NotificationResponse,
     UnreadCountResponse,
 )
 from src.services.notification_service import notification_service
@@ -59,6 +60,35 @@ async def get_unread_count(
 ) -> UnreadCountResponse:
     """Get total unread notifications count for badge display."""
     return await notification_service.get_unread_count(db=db, user=current_user)
+
+
+@router.get(
+    "/{notification_id}",
+    response_model=NotificationResponse,
+    summary="Get a single in-app notification by ID",
+)
+async def get_notification_detail(
+    notification_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> NotificationResponse:
+    """Fetch a single notification owned by the authenticated user (for deep links)."""
+    from sqlalchemy import select
+
+    from src.core.exceptions import NotFoundException
+    from src.models.notifications import Notification
+
+    notif = (
+        await db.execute(
+            select(Notification).where(
+                Notification.id == notification_id,
+                Notification.user_id == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not notif:
+        raise NotFoundException("Notification not found.")
+    return NotificationResponse.model_validate(notif)
 
 
 @router.patch(

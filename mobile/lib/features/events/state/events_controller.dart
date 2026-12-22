@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/event_model.dart';
 import '../../../core/models/event_registration_model.dart';
 import '../data/events_repository.dart';
@@ -41,8 +42,12 @@ class EventsState {
 
 final eventsControllerProvider =
     StateNotifierProvider<EventsController, EventsState>((ref) {
+  final userId = ref.watch(authControllerProvider.select((s) => s.session?.userId));
   final repo = ref.watch(eventsRepositoryProvider);
-  return EventsController(eventsRepository: repo);
+  return EventsController(
+    eventsRepository: repo,
+    loadOnInit: userId != null,
+  );
 });
 
 class EventsController extends StateNotifier<EventsState> {

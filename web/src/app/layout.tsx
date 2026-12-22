@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
+import { YearFilterProvider } from "@/lib/year-filter-context";
 
 export const metadata: Metadata = {
   title: "Maatram — Volunteering & Gamification Portal",
@@ -25,7 +26,9 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <YearFilterProvider>{children}</YearFilterProvider>
+        </AuthProvider>
       </body>
     </html>
   );

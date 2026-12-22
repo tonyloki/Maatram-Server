@@ -168,11 +168,19 @@ class RegistrationRepository:
         volunteer_profile_id: uuid.UUID,
         skip: int = 0,
         limit: int = 20,
+        start_after: datetime | None = None,
+        start_before: datetime | None = None,
     ) -> tuple[list[EventRegistration], int]:
         """List all event registrations for a specific volunteer profile."""
         stmt = select(EventRegistration).where(
             EventRegistration.volunteer_profile_id == volunteer_profile_id
         )
+        if start_after is not None or start_before is not None:
+            stmt = stmt.join(Event, Event.id == EventRegistration.event_id)
+            if start_after is not None:
+                stmt = stmt.where(Event.start_time >= start_after)
+            if start_before is not None:
+                stmt = stmt.where(Event.start_time < start_before)
 
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total_res = await db.execute(count_stmt)

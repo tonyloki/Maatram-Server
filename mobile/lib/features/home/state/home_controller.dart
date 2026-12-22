@@ -4,6 +4,7 @@ import '../../../core/models/event_model.dart';
 import '../../../core/models/event_registration_model.dart';
 import '../../../core/models/gamification_summary_model.dart';
 import '../../../core/models/volunteer_profile_model.dart';
+import '../../../core/state/year_filter_provider.dart';
 import '../data/home_repository.dart';
 
 /// Provider for the HomeRepository
@@ -55,15 +56,22 @@ class HomeState {
 /// Controller orchestrating parallel and resilient data fetches for the volunteer Home Screen
 class HomeController extends StateNotifier<HomeState> {
   final HomeRepository _repository;
+  final int? _cycleYear;
 
-  HomeController({required HomeRepository repository})
-      : _repository = repository,
+  HomeController({
+    required HomeRepository repository,
+    int? cycleYear,
+    bool loadOnInit = true,
+  })  : _repository = repository,
+        _cycleYear = cycleYear,
         super(const HomeState(
           profile: AsyncValue.loading(),
           gamification: AsyncValue.loading(),
           events: AsyncValue.loading(),
         )) {
-    loadAll();
+    if (loadOnInit) {
+      loadAll();
+    }
   }
 
   /// Initial load or full reload with concurrent requests and graceful individual fallbacks
@@ -126,7 +134,8 @@ class HomeController extends StateNotifier<HomeState> {
 
   Future<void> _fetchGamification() async {
     try {
-      final summary = await _repository.getGamificationSummary();
+      final summary =
+          await _repository.getGamificationSummary(cycleYear: _cycleYear);
       if (mounted) {
         state = state.copyWith(gamification: AsyncValue.data(summary));
       }
@@ -139,7 +148,7 @@ class HomeController extends StateNotifier<HomeState> {
 
   Future<void> _fetchEvents() async {
     try {
-      final events = await _repository.getUpcomingEvents();
+      final events = await _repository.getUpcomingEvents(cycleYear: _cycleYear);
       if (mounted) {
         state = state.copyWith(events: AsyncValue.data(events));
       }
@@ -176,6 +185,12 @@ class HomeController extends StateNotifier<HomeState> {
 /// Global provider for the HomeController and HomeState
 final homeControllerProvider =
     StateNotifierProvider<HomeController, HomeState>((ref) {
+  final userId = ref.watch(authControllerProvider.select((s) => s.session?.userId));
   final repository = ref.watch(homeRepositoryProvider);
-  return HomeController(repository: repository);
+  final cycleYear = ref.watch(yearFilterProvider);
+  return HomeController(
+    repository: repository,
+    cycleYear: cycleYear,
+    loadOnInit: userId != null,
+  );
 });

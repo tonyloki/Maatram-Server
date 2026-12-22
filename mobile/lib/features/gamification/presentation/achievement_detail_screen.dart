@@ -72,6 +72,9 @@ class _AchievementDetailScreenState
         _badge = badge;
         _isLoading = false;
       });
+      if (badge.isEarned) {
+        ref.read(achievementsRefreshProvider.notifier).state++;
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {

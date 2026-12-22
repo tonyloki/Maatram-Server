@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import '../../../core/models/attendance_model.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/theme/radii.dart';
@@ -8,8 +10,21 @@ import '../../../core/theme/typography.dart';
 import '../../../core/widgets/badges/status_badge.dart';
 import '../../../core/widgets/buttons/maatram_button.dart';
 import '../../../core/widgets/layout/organic_background.dart';
+import '../../gamification/data/gamification_repository.dart';
+import '../state/activity_controller.dart';
 
-class ActivityDetailsScreen extends StatelessWidget {
+final _eventPointsProvider =
+    FutureProvider.autoDispose.family<double?, String>((ref, eventId) async {
+  if (eventId.isEmpty) return null;
+  final ledger =
+      await ref.watch(gamificationRepositoryProvider).getLedger(pageSize: 50);
+  if (ledger == null) return null;
+  final matching = ledger.items.where((tx) => tx.eventId == eventId).toList();
+  if (matching.isEmpty) return null;
+  return matching.fold<double>(0.0, (sum, tx) => sum + tx.totalPoints);
+});
+
+class ActivityDetailsScreen extends ConsumerWidget {
   final String activityId;
   final AttendanceModel? attendance;
 
@@ -20,7 +35,32 @@ class ActivityDetailsScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final resolvedAttendance = attendance ??
+        ref
+            .watch(activityControllerProvider)
+            .completedActivities
+            .where((a) => a.id == activityId)
+            .firstOrNull;
+
+    final ledgerPointsAsync = resolvedAttendance != null
+        ? ref.watch(_eventPointsProvider(resolvedAttendance.eventId))
+        : const AsyncValue<double?>.data(null);
+
+    final double? earnedPoints = ledgerPointsAsync.valueOrNull ??
+        (resolvedAttendance != null &&
+                resolvedAttendance.status.toUpperCase() == 'COMPLETED'
+            ? ((resolvedAttendance.hoursCredited * 2) + 10)
+            : null);
+
+    final checkInText = resolvedAttendance != null
+        ? DateFormat('h:mm a').format(resolvedAttendance.checkInTime.toLocal())
+        : '—';
+    final checkOutText = resolvedAttendance?.checkOutTime != null
+        ? DateFormat('h:mm a').format(resolvedAttendance!.checkOutTime!.toLocal())
+        : (resolvedAttendance != null ? 'Pending' : '—');
+    final isCompleted =
+        resolvedAttendance?.status.toUpperCase() == 'COMPLETED';
     return MaatramOrganicBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -28,8 +68,7 @@ class ActivityDetailsScreen extends StatelessWidget {
           backgroundColor: Colors.transparent,
           elevation: 0,
           leading: IconButton(
-            icon: const Icon(Icons.arrow_back_rounded,
-                color: MaatramColors.deepNavy),
+            icon: const Icon(Icons.arrow_back_rounded, color: MaatramColors.deepNavy),
             onPressed: () => context.pop(),
           ),
           title: Text(
@@ -58,11 +97,15 @@ class ActivityDetailsScreen extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const MaatramStatusBadge(status: MaatramStatus.completed),
+                      MaatramStatusBadge(
+                        status: isCompleted
+                            ? MaatramStatus.completed
+                            : MaatramStatus.pending,
+                      ),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          attendance?.formattedDate ?? '—',
+                          resolvedAttendance?.formattedDate ?? '—',
                           style: MaatramTypography.bodySmall.copyWith(
                             color: MaatramColors.secondaryText,
                             fontWeight: FontWeight.w600,
@@ -75,7 +118,7 @@ class ActivityDetailsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    attendance?.eventTitle ?? 'Event Attendance',
+                    resolvedAttendance?.eventTitle ?? 'Event Attendance',
                     style: MaatramTypography.headlineSmall.copyWith(
                       fontFamily: 'Georgia',
                       fontWeight: FontWeight.bold,
@@ -90,22 +133,19 @@ class ActivityDetailsScreen extends StatelessWidget {
                       Expanded(
                         child: _buildMetric(
                           label: 'Hours Credited',
-                          value: attendance != null
-                              ? '${attendance!.hoursCredited.toStringAsFixed(1)} hrs'
+                          value: resolvedAttendance != null
+                              ? '${resolvedAttendance.hoursCredited.toStringAsFixed(2)} hrs'
                               : '—',
                           icon: Icons.access_time_rounded,
                           accentColor: MaatramColors.categoryStudent,
                         ),
                       ),
-                      Container(
-                          width: 1,
-                          height: 40,
-                          color: MaatramColors.warmBorder),
+                      Container(width: 1, height: 40, color: MaatramColors.warmBorder),
                       Expanded(
                         child: _buildMetric(
                           label: 'Points Earned',
-                          value: attendance != null
-                              ? '+${((attendance!.hoursCredited * 2) + 10).toInt()} pts'
+                          value: earnedPoints != null
+                              ? '+${earnedPoints.toInt()} pts'
                               : '—',
                           icon: Icons.stars_rounded,
                           accentColor: MaatramColors.primaryGold,
@@ -139,55 +179,32 @@ class ActivityDetailsScreen extends StatelessWidget {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      const Icon(Icons.login_rounded,
-                          size: 20, color: MaatramColors.success),
+                      const Icon(Icons.login_rounded, size: 20, color: MaatramColors.success),
                       const SizedBox(width: 12),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Check-in',
-                              style: MaatramTypography.labelSmall.copyWith(
-                                  color: MaatramColors.secondaryText)),
-                          Text(
-                              attendance?.formattedTimeRange
-                                      .split('–')
-                                      .first
-                                      .trim() ??
-                                  '—',
-                              style: MaatramTypography.bodySmall.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: MaatramColors.deepNavy)),
+                          Text('Check-in', style: MaatramTypography.labelSmall.copyWith(color: MaatramColors.secondaryText)),
+                          Text(checkInText,
+                              style: MaatramTypography.bodySmall.copyWith(fontWeight: FontWeight.bold, color: MaatramColors.deepNavy)),
                         ],
                       ),
                     ],
                   ),
                   const Padding(
                     padding: EdgeInsets.only(left: 10),
-                    child: SizedBox(
-                        height: 16,
-                        child: VerticalDivider(
-                            color: MaatramColors.warmBorder, thickness: 1)),
+                    child: SizedBox(height: 16, child: VerticalDivider(color: MaatramColors.warmBorder, thickness: 1)),
                   ),
                   Row(
                     children: [
-                      const Icon(Icons.logout_rounded,
-                          size: 20, color: MaatramColors.primaryGold),
+                      const Icon(Icons.logout_rounded, size: 20, color: MaatramColors.primaryGold),
                       const SizedBox(width: 12),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Check-out',
-                              style: MaatramTypography.labelSmall.copyWith(
-                                  color: MaatramColors.secondaryText)),
-                          Text(
-                              attendance?.formattedTimeRange
-                                      .split('–')
-                                      .last
-                                      .trim() ??
-                                  '—',
-                              style: MaatramTypography.bodySmall.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: MaatramColors.deepNavy)),
+                          Text('Check-out', style: MaatramTypography.labelSmall.copyWith(color: MaatramColors.secondaryText)),
+                          Text(checkOutText,
+                              style: MaatramTypography.bodySmall.copyWith(fontWeight: FontWeight.bold, color: MaatramColors.deepNavy)),
                         ],
                       ),
                     ],
@@ -210,8 +227,7 @@ class ActivityDetailsScreen extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.workspace_premium_outlined,
-                          color: MaatramColors.secondaryText, size: 22),
+                      const Icon(Icons.workspace_premium_outlined, color: MaatramColors.secondaryText, size: 22),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -234,8 +250,7 @@ class ActivityDetailsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
                       color: MaatramColors.warmBorder,
                       borderRadius: BorderRadius.circular(999),
@@ -243,8 +258,7 @@ class ActivityDetailsScreen extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.lock_outline_rounded,
-                            size: 14, color: MaatramColors.secondaryText),
+                        const Icon(Icons.lock_outline_rounded, size: 14, color: MaatramColors.secondaryText),
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(

@@ -3,6 +3,7 @@ import '../../../../core/animations/pressable.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/theme/radii.dart';
 import '../../../../core/theme/spacing.dart';
+import '../../../../core/theme/typography.dart';
 
 class CategorySelectionCard extends StatelessWidget {
   final String title;
