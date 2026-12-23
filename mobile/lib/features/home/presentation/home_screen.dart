@@ -5,6 +5,7 @@ import '../../../../app/router/route_names.dart';
 import '../../../../core/auth/auth_controller.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/layout/organic_background.dart';
+import '../../gamification/presentation/widgets/badge_unlock_popup.dart';
 import '../state/home_controller.dart';
 import 'widgets/home_header.dart';
 import 'widgets/motivational_banner.dart';
@@ -37,7 +38,8 @@ class HomeScreen extends ConsumerWidget {
             ? authState.session!.firstName!
             : 'Volunteer');
 
-    return MaatramOrganicBackground(
+    return BadgeUnlockPopupListener(
+      child: MaatramOrganicBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
@@ -114,6 +116,7 @@ class HomeScreen extends ConsumerWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

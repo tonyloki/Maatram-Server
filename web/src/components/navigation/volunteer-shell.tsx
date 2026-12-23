@@ -16,6 +16,7 @@ import {
 import { VolunteerSidebar } from "@/components/navigation/volunteer-sidebar";
 import { GlobalYearSelect } from "@/components/navigation/global-year-select";
 import { Logo } from "@/components/ui/logo";
+import { BadgeUnlockPopup } from "@/components/gamification/badge-unlock-popup";
 import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
 import { UnreadCountResponse, VolunteerProfileResponse } from "@/types";
@@ -159,6 +160,7 @@ export function VolunteerShell({
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#1F2421] flex flex-col md:flex-row antialiased selection:bg-[#FDE68A]">
+      <BadgeUnlockPopup isAuthenticated={isAuthenticated} userRole={user?.role} />
       {/* Desktop Sidebar Rail with Floating Card Presentation matching Mentor Reference */}
       <div className="hidden md:block w-60 lg:w-64 flex-shrink-0 p-3">
         <div className="fixed top-3 bottom-3 w-[calc(15rem-1.5rem)] lg:w-[calc(16rem-1.5rem)] h-[calc(100vh-1.5rem)] z-30">
