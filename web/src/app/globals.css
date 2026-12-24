@@ -15,14 +15,20 @@
   --color-card-surface: #FFFFFF;
   --color-border-subtle: #EFECE6;
   --color-border-hover: #E5E0D8;
-  --color-text-primary: #1F2421;
-  --color-text-secondary: #4B5563;
-  --color-text-muted: #9CA3AF;
+  --color-text-primary: #1B2B48;
+  --color-text-secondary: #635E56;
+  --color-text-secondary-muted: #827D73;
+  --color-text-muted: #6B7280;
 
-  /* Admin Workspace Palette (Density & Separation) */
-  --color-admin-sidebar: #16171A;
-  --color-admin-active: #212328;
-  --color-admin-border: #2A2C33;
+  /* Category Brand Accents */
+  --color-category-student: #2563EB;
+  --color-category-alumni: #7C3AED;
+  --color-category-corporate: #D97706;
+
+  /* Admin Workspace Palette (Aligned to Primary Navy #1B2B48) */
+  --color-admin-sidebar: #1B2B48;
+  --color-admin-active: #243656;
+  --color-admin-border: #384B6E;
 
   /* Status Semantics */
   --color-status-success-bg: #DEF7EC;
@@ -90,18 +96,49 @@
 
 :root {
   --background: #FAF8F5;
-  --foreground: #1F2421;
+  --foreground: #1B2B48;
+  --font-heading: Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-body: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --radius-card: 1.5rem;
+  --radius-button: 1rem;
+  --radius-input: 0.875rem;
+  --radius-pill: 9999px;
+  --duration-micro: 150ms;
+  --duration-card: 300ms;
+  --duration-page: 450ms;
 }
 
 body {
   background-color: var(--background);
   color: var(--foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-body);
   min-height: 100vh;
   margin: 0;
   padding: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.font-heading,
+h1,
+h2 {
+  font-family: var(--font-heading);
+}
+
+:focus-visible {
+  outline: 2px solid #1B2B48;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Custom smooth scrollbar */

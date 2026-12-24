@@ -86,13 +86,23 @@ export function BadgeUnlockPopup({
   useEffect(() => {
     if (!isAuthenticated || userRole !== "VOLUNTEER") return;
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
       void checkForNewBadges();
-    }, 15000);
+    }, 30000);
     const onFocus = () => void checkForNewBadges();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void checkForNewBadges();
+      }
+    };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [isAuthenticated, userRole, checkForNewBadges]);
 

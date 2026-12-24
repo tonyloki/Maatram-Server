@@ -169,5 +169,7 @@ class ReportExportResponse(BaseModel):
     report_type: str
     status: str
     record_count: int = 0
+    error_message: str | None = None
+    download_url: str | None = None
     created_at: datetime
     expires_at: datetime

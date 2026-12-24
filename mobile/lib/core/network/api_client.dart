@@ -28,6 +28,7 @@ class ApiClient {
   final TokenStorage tokenStorage;
   final EnvConfig envConfig;
   final void Function()? onSessionExpired;
+  final Map<String, Future<Response<dynamic>>> _inFlightGets = {};
 
   ApiClient({
     TokenStorage? tokenStorage,
@@ -60,8 +61,47 @@ class ApiClient {
     );
   }
 
-  /// Execute GET request with bounded exponential-backoff retries for safe idempotent reads.
+  /// Execute GET request with in-flight deduplication and bounded exponential-backoff retries.
   Future<Response<T>> get<T>(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+    int maxRetries = 2,
+  }) async {
+    if (options == null) {
+      final sortedParams = queryParameters == null
+          ? ''
+          : (queryParameters.entries.toList()
+                ..sort((a, b) => a.key.compareTo(b.key)))
+              .map((e) => '${e.key}=${e.value}')
+              .join('&');
+      final dedupKey = '$path?$sortedParams';
+      final existing = _inFlightGets[dedupKey];
+      if (existing != null) {
+        return (await existing) as Response<T>;
+      }
+      final future = _executeGetWithRetry<T>(
+        path,
+        queryParameters: queryParameters,
+        options: options,
+        maxRetries: maxRetries,
+      );
+      _inFlightGets[dedupKey] = future;
+      try {
+        return await future;
+      } finally {
+        _inFlightGets.remove(dedupKey);
+      }
+    }
+    return _executeGetWithRetry<T>(
+      path,
+      queryParameters: queryParameters,
+      options: options,
+      maxRetries: maxRetries,
+    );
+  }
+
+  Future<Response<T>> _executeGetWithRetry<T>(
     String path, {
     Map<String, dynamic>? queryParameters,
     Options? options,

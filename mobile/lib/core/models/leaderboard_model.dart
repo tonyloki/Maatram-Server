@@ -48,3 +48,43 @@ class LeaderboardItemModel {
     );
   }
 }
+
+/// Paginated response envelope matching backend LeaderboardResponse.
+@immutable
+class LeaderboardPageModel {
+  final int cycleYear;
+  final String category;
+  final List<LeaderboardItemModel> items;
+  final int total;
+  final int page;
+  final int pageSize;
+  final int totalPages;
+
+  const LeaderboardPageModel({
+    required this.cycleYear,
+    required this.category,
+    required this.items,
+    required this.total,
+    required this.page,
+    required this.pageSize,
+    required this.totalPages,
+  });
+
+  bool get hasMore => page < totalPages && items.isNotEmpty;
+
+  factory LeaderboardPageModel.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] as List? ?? const [];
+    return LeaderboardPageModel(
+      cycleYear: json['cycle_year'] as int? ?? DateTime.now().year,
+      category: json['category'] as String? ?? 'ALL',
+      items: rawItems
+          .map((item) =>
+              LeaderboardItemModel.fromJson(item as Map<String, dynamic>))
+          .toList(),
+      total: json['total'] as int? ?? rawItems.length,
+      page: json['page'] as int? ?? 1,
+      pageSize: json['page_size'] as int? ?? 20,
+      totalPages: json['total_pages'] as int? ?? 1,
+    );
+  }
+}

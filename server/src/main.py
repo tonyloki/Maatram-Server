@@ -22,6 +22,7 @@ from src.core.logging import logger
 from src.core.timing_middleware import RequestTimingMiddleware
 from src.workers.badge_scheduler import badge_scheduler
 from src.workers.outbox_worker import outbox_worker
+from src.workers.report_export_worker import report_export_worker
 
 
 async def _run_outbox_worker_loop() -> None:
@@ -51,6 +52,23 @@ async def _run_badge_scheduler_loop() -> None:
         await asyncio.sleep(300)
 
 
+async def _run_report_export_worker_loop() -> None:
+    """Durable background processor, lease-recovery, and cleanup loop for report exports."""
+    while True:
+        try:
+            async with AsyncSessionLocal() as db:
+                await report_export_worker.recover_expired_leases(db)
+                await report_export_worker.process_batch(
+                    db, batch_size=5, session_factory=AsyncSessionLocal
+                )
+                await report_export_worker.cleanup_expired_artifacts(db)
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning(f"Background report export worker notice: {e}")
+        await asyncio.sleep(3)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Application lifespan context managing startup initialization and graceful shutdown."""
@@ -58,13 +76,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     logger.info(f"API documentation accessible at /docs (OpenAPI prefix: {settings.API_V1_STR})")
     worker_task = asyncio.create_task(_run_outbox_worker_loop())
     scheduler_task = asyncio.create_task(_run_badge_scheduler_loop())
+    export_worker_task = asyncio.create_task(_run_report_export_worker_loop())
     try:
         yield
     finally:
         logger.info("Initiating graceful shutdown...")
         worker_task.cancel()
         scheduler_task.cancel()
-        for t in (worker_task, scheduler_task):
+        export_worker_task.cancel()
+        for t in (worker_task, scheduler_task, export_worker_task):
             try:
                 await t
             except asyncio.CancelledError:

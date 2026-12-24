@@ -13,6 +13,8 @@ import {
   Settings,
   LogOut,
   ShieldCheck,
+  FileSpreadsheet,
+  Activity,
 } from "lucide-react";
 import { Logo } from "@/components/ui/logo";
 import { cn } from "@/lib/utils";
@@ -43,6 +45,16 @@ const ADMIN_NAV_ITEMS = [
     label: "Achievements",
     href: "/admin/achievements",
     icon: Award,
+  },
+  {
+    label: "Reports & Exports",
+    href: "/admin/reports",
+    icon: FileSpreadsheet,
+  },
+  {
+    label: "Operations",
+    href: "/admin/operations",
+    icon: Activity,
   },
   {
     label: "Audit Logs",
@@ -84,14 +96,14 @@ export function AdminSidebar({
   return (
     <aside
       className={cn(
-        "w-full h-full bg-[#16171A] text-white flex flex-col justify-between border-r border-charcoal-800 shadow-xl select-none min-h-screen",
+        "w-full h-full bg-[#1B2B48] text-white flex flex-col justify-between border-r border-[#384B6E] shadow-xl select-none min-h-screen",
         className
       )}
     >
       {/* Top Section: Brand Header & Navigation Items */}
       <div className="flex flex-col flex-1 min-h-0">
         {/* Brand Header */}
-        <div className="p-6 border-b border-charcoal-800/80 flex flex-col gap-1.5">
+        <div className="p-6 border-b border-[#384B6E]/80 flex flex-col gap-1.5">
           <div className="flex items-center gap-3">
             <div className="bg-white rounded-xl px-2.5 py-1.5 inline-flex items-center justify-center shadow-xs">
               <Logo width={110} height={45} href="/admin/dashboard" priority unoptimized />
@@ -123,13 +135,13 @@ export function AdminSidebar({
                 onClick={onNavigate}
                 className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                   isActive
-                    ? "bg-[#F5B817] text-charcoal-950 font-bold shadow-md shadow-[#F5B817]/10"
-                    : "text-charcoal-300 hover:text-white hover:bg-charcoal-800/60"
+                    ? "bg-[#F5B817] text-[#1B2B48] font-bold shadow-md shadow-[#F5B817]/10"
+                    : "text-stone-300 hover:text-white hover:bg-[#243656]"
                 }`}
               >
                 <Icon
                   className={`w-5 h-5 flex-shrink-0 transition-colors ${
-                    isActive ? "text-charcoal-950" : "text-charcoal-400 group-hover:text-white"
+                    isActive ? "text-[#1B2B48]" : "text-stone-400 group-hover:text-white"
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
@@ -140,7 +152,7 @@ export function AdminSidebar({
       </div>
 
       {/* Bottom Section: Current Administrator Info & Logout */}
-      <div className="p-4 border-t border-charcoal-800/80 bg-charcoal-950/40">
+      <div className="p-4 border-t border-[#384B6E]/80 bg-charcoal-950/40">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-full bg-[#F5B817]/20 border border-[#F5B817]/40 text-[#F5B817] font-bold text-xs flex items-center justify-center flex-shrink-0">

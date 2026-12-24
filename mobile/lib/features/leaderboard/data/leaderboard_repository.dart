@@ -14,9 +14,12 @@ class LeaderboardRepository {
   LeaderboardRepository({required ApiClient apiClient})
       : _apiClient = apiClient;
 
-  /// Fetch leaderboard ranking list for the given category tab
-  Future<List<LeaderboardItemModel>> getLeaderboard({
+  /// Fetch paginated leaderboard rankings for the given category and cycle year.
+  Future<LeaderboardPageModel> getLeaderboard({
     String category = 'overall',
+    int? cycleYear,
+    int page = 1,
+    int pageSize = 20,
   }) async {
     final cat = category.toLowerCase();
     String endpoint;
@@ -30,23 +33,27 @@ class LeaderboardRepository {
       endpoint = '/gamification/leaderboard/overall';
     }
 
-    try {
-      final response = await _apiClient.get<Map<String, dynamic>>(
-        endpoint,
-        queryParameters: {'page': 1, 'page_size': 50},
-      );
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      endpoint,
+      queryParameters: {
+        'page': page,
+        'page_size': pageSize,
+        if (cycleYear != null) 'cycle_year': cycleYear,
+      },
+    );
 
-      if (response.data != null && response.data!['items'] is List) {
-        final items = response.data!['items'] as List;
-        return items
-            .map((item) =>
-                LeaderboardItemModel.fromJson(item as Map<String, dynamic>))
-            .toList();
-      }
-    } catch (_) {
-      // Fallback
-      return [];
+    if (response.data != null) {
+      return LeaderboardPageModel.fromJson(response.data!);
     }
-    return [];
+
+    return LeaderboardPageModel(
+      cycleYear: cycleYear ?? DateTime.now().year,
+      category: category.toUpperCase(),
+      items: const [],
+      total: 0,
+      page: page,
+      pageSize: pageSize,
+      totalPages: 1,
+    );
   }
 }

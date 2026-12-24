@@ -5,7 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.models.attendance import AttendanceCorrection, AttendanceRecord
 from src.models.events import EventRegistration
@@ -233,10 +233,10 @@ class AttendanceRepository:
 
         stmt = (
             base_query.options(
-                selectinload(AttendanceRecord.registration)
-                .selectinload(EventRegistration.volunteer_profile)
-                .selectinload(VolunteerProfile.user),
-                selectinload(AttendanceRecord.registration).selectinload(EventRegistration.event),
+                joinedload(AttendanceRecord.registration)
+                .joinedload(EventRegistration.volunteer_profile)
+                .joinedload(VolunteerProfile.user),
+                joinedload(AttendanceRecord.registration).joinedload(EventRegistration.event),
                 selectinload(AttendanceRecord.corrections),
             )
             .order_by(AttendanceRecord.check_in_time.asc())

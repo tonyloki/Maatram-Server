@@ -19,6 +19,7 @@ class HomeState {
   final AsyncValue<GamificationSummaryModel> gamification;
   final AsyncValue<List<EventModel>> events;
   final Map<String, EventRegistrationModel> registrations;
+  final String? registrationsError;
   final int unreadNotifications;
   final bool isRefreshing;
 
@@ -27,6 +28,7 @@ class HomeState {
     required this.gamification,
     required this.events,
     this.registrations = const {},
+    this.registrationsError,
     this.unreadNotifications = 0,
     this.isRefreshing = false,
   });
@@ -39,6 +41,8 @@ class HomeState {
     AsyncValue<GamificationSummaryModel>? gamification,
     AsyncValue<List<EventModel>>? events,
     Map<String, EventRegistrationModel>? registrations,
+    String? registrationsError,
+    bool clearRegistrationsError = false,
     int? unreadNotifications,
     bool? isRefreshing,
   }) {
@@ -47,6 +51,9 @@ class HomeState {
       gamification: gamification ?? this.gamification,
       events: events ?? this.events,
       registrations: registrations ?? this.registrations,
+      registrationsError: clearRegistrationsError
+          ? null
+          : (registrationsError ?? this.registrationsError),
       unreadNotifications: unreadNotifications ?? this.unreadNotifications,
       isRefreshing: isRefreshing ?? this.isRefreshing,
     );
@@ -57,6 +64,7 @@ class HomeState {
 class HomeController extends StateNotifier<HomeState> {
   final HomeRepository _repository;
   final int? _cycleYear;
+  int _loadSeq = 0;
 
   HomeController({
     required HomeRepository repository,
@@ -76,12 +84,13 @@ class HomeController extends StateNotifier<HomeState> {
 
   /// Initial load or full reload with concurrent requests and graceful individual fallbacks
   Future<void> loadAll() async {
+    final seq = ++_loadSeq;
     // 1. Kick off all fetch operations concurrently
-    final profileFuture = _fetchProfile();
-    final gamificationFuture = _fetchGamification();
-    final eventsFuture = _fetchEvents();
-    final notificationsFuture = _fetchNotifications();
-    final registrationsFuture = _fetchRegistrations();
+    final profileFuture = _fetchProfile(seq);
+    final gamificationFuture = _fetchGamification(seq);
+    final eventsFuture = _fetchEvents(seq);
+    final notificationsFuture = _fetchNotifications(seq);
+    final registrationsFuture = _fetchRegistrations(seq);
 
     await Future.wait([
       profileFuture,
@@ -104,76 +113,86 @@ class HomeController extends StateNotifier<HomeState> {
   /// Reload only profile
   Future<void> retryProfile() async {
     state = state.copyWith(profile: const AsyncValue.loading());
-    await _fetchProfile();
+    await _fetchProfile(_loadSeq);
   }
 
   /// Reload only gamification
   Future<void> retryGamification() async {
     state = state.copyWith(gamification: const AsyncValue.loading());
-    await _fetchGamification();
+    await _fetchGamification(_loadSeq);
   }
 
-  /// Reload only upcoming events
+  /// Reload only upcoming events and registrations
   Future<void> retryEvents() async {
     state = state.copyWith(events: const AsyncValue.loading());
-    await Future.wait([_fetchEvents(), _fetchRegistrations()]);
+    await Future.wait([_fetchEvents(_loadSeq), _fetchRegistrations(_loadSeq)]);
   }
 
-  Future<void> _fetchProfile() async {
+  /// Reload only registrations
+  Future<void> retryRegistrations() async {
+    await _fetchRegistrations(_loadSeq);
+  }
+
+  Future<void> _fetchProfile(int seq) async {
     try {
       final profile = await _repository.getProfile();
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         state = state.copyWith(profile: AsyncValue.data(profile));
       }
     } catch (e, st) {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         state = state.copyWith(profile: AsyncValue.error(e, st));
       }
     }
   }
 
-  Future<void> _fetchGamification() async {
+  Future<void> _fetchGamification(int seq) async {
     try {
       final summary =
           await _repository.getGamificationSummary(cycleYear: _cycleYear);
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         state = state.copyWith(gamification: AsyncValue.data(summary));
       }
     } catch (e, st) {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         state = state.copyWith(gamification: AsyncValue.error(e, st));
       }
     }
   }
 
-  Future<void> _fetchEvents() async {
+  Future<void> _fetchEvents(int seq) async {
     try {
       final events = await _repository.getUpcomingEvents(cycleYear: _cycleYear);
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         state = state.copyWith(events: AsyncValue.data(events));
       }
     } catch (e, st) {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         state = state.copyWith(events: AsyncValue.error(e, st));
       }
     }
   }
 
-  Future<void> _fetchRegistrations() async {
+  Future<void> _fetchRegistrations(int seq) async {
     try {
-      final regs = await _repository.getRegistrations();
-      if (mounted) {
-        state = state.copyWith(registrations: regs);
+      final regs = await _repository.getRegistrations(cycleYear: _cycleYear);
+      if (mounted && seq == _loadSeq) {
+        state = state.copyWith(
+          registrations: regs,
+          clearRegistrationsError: true,
+        );
       }
-    } catch (_) {
-      // Ignored non-critical failure
+    } catch (e) {
+      if (mounted && seq == _loadSeq) {
+        state = state.copyWith(registrationsError: e.toString());
+      }
     }
   }
 
-  Future<void> _fetchNotifications() async {
+  Future<void> _fetchNotifications(int seq) async {
     try {
       final unread = await _repository.getUnreadNotificationCount();
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         state = state.copyWith(unreadNotifications: unread);
       }
     } catch (_) {

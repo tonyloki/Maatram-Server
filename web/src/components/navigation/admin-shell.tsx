@@ -35,7 +35,7 @@ export function AdminShell({
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FAF8F3]">
+      <div className="min-h-screen flex items-center justify-center bg-[#FAF8F5]">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-3 border-charcoal-900 border-t-[#F5B817] rounded-full animate-spin" />
           <p className="text-sm font-bold text-charcoal-700">Verifying Administrative Credentials...</p>
@@ -49,7 +49,7 @@ export function AdminShell({
 
   if (!isAuthorizedAdmin) {
     return (
-      <div className="min-h-screen bg-[#FAF8F3] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-3xl border border-stone-200 p-8 text-center shadow-lg space-y-4">
           <div className="w-14 h-14 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-center mx-auto text-[#D97706]">
             <ShieldAlert className="w-8 h-8" />
@@ -72,7 +72,7 @@ export function AdminShell({
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF8F3] text-charcoal-900 flex flex-col md:flex-row antialiased selection:bg-[#F5B817]/30">
+    <div className="min-h-screen bg-[#FAF8F5] text-charcoal-900 flex flex-col md:flex-row antialiased selection:bg-[#F5B817]/30">
       {/* Desktop Fixed Dark Sidebar Rail */}
       <div className="hidden md:block w-64 lg:w-72 flex-shrink-0">
         <div className="fixed top-0 bottom-0 w-64 lg:w-72 h-screen z-30">
@@ -83,8 +83,10 @@ export function AdminShell({
       {/* Main Content Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Top Header */}
-        <header className="md:hidden sticky top-0 z-40 bg-[#16171A] border-b border-charcoal-800 px-4 py-3 flex items-center justify-between text-white shadow-md">
-          <Logo width={100} height={45} href="/admin/dashboard" />
+        <header className="md:hidden sticky top-0 z-40 bg-[#1B2B48] border-b border-[#384B6E] px-4 py-3 flex items-center justify-between text-white shadow-md">
+          <div className="bg-white rounded-xl px-2 py-1 inline-flex items-center justify-center shadow-xs">
+            <Logo width={100} height={45} href="/admin/dashboard" />
+          </div>
           <div className="flex items-center gap-2">
             <GlobalYearSelect compact />
             <button
@@ -100,7 +102,7 @@ export function AdminShell({
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-50 md:hidden bg-charcoal-950/60 backdrop-blur-xs flex">
-            <div className="w-72 max-w-[80vw] h-full bg-[#16171A] shadow-2xl flex flex-col">
+            <div className="w-72 max-w-[80vw] h-full bg-[#1B2B48] shadow-2xl flex flex-col">
               <div className="p-4 border-b border-charcoal-800 flex items-center justify-between text-white">
                 <Logo width={100} height={45} href="/admin/dashboard" />
                 <button
@@ -119,7 +121,7 @@ export function AdminShell({
         )}
 
         {/* Desktop Top Workspace Bar */}
-        <header className="hidden md:flex sticky top-0 z-20 h-16 bg-[#FAF8F3]/90 backdrop-blur-md border-b border-charcoal-200/60 px-6 lg:px-10 items-center justify-between">
+        <header className="hidden md:flex sticky top-0 z-20 h-16 bg-[#FAF8F5]/90 backdrop-blur-md border-b border-[#EFECE6] px-6 lg:px-10 items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-bold text-charcoal-500 uppercase tracking-wider">
             <ShieldCheck className="w-4 h-4 text-[#F5B817]" />
             Administrative Operations & Governance
@@ -138,7 +140,7 @@ export function AdminShell({
             <div className="h-6 w-px bg-charcoal-200" />
 
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-[#16171A] text-[#F5B817] font-black text-xs flex items-center justify-center border border-charcoal-800 shadow-2xs">
+              <div className="w-8 h-8 rounded-full bg-[#1B2B48] text-[#F5B817] font-black text-xs flex items-center justify-center border border-charcoal-800 shadow-2xs">
                 {user?.email ? user.email.slice(0, 2).toUpperCase() : "AD"}
               </div>
               <span className="text-xs font-bold text-charcoal-900">

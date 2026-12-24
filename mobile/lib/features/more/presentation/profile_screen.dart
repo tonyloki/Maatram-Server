@@ -51,6 +51,7 @@ class ProfileScreen extends ConsumerWidget {
             backgroundColor: Colors.transparent,
             elevation: 0,
             leading: IconButton(
+              tooltip: 'Back',
               icon: const Icon(Icons.arrow_back_rounded,
                   color: MaatramColors.deepNavy),
               onPressed: () => context.pop(),
@@ -65,6 +66,7 @@ class ProfileScreen extends ConsumerWidget {
             ),
             actions: [
               IconButton(
+                tooltip: 'Edit profile',
                 icon: const Icon(Icons.edit_outlined,
                     color: MaatramColors.deepNavy),
                 onPressed: () => context.push(RouteNames.editProfilePath),

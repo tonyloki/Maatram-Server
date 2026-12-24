@@ -1,14 +1,21 @@
 """Core domain service for Administrative Reports, SQL Aggregations, and Excel Exports."""
 
 import asyncio
+import hashlib
 import io
+import json
 import math
+import multiprocessing
 import time
+import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import openpyxl
 from openpyxl.styles import Font, PatternFill
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
@@ -73,11 +80,171 @@ def _generate_excel_bytes(norm_type: str, headers: list[str], data_rows: list[li
     return stream.getvalue()
 
 
+def _mp_generate_excel_worker(
+    conn: Any,
+    norm_type: str,
+    headers: list[str],
+    data_rows: list[list[Any]],
+    max_bytes: int | None,
+) -> None:
+    """Subprocess entrypoint for terminable, bounded Excel workbook generation."""
+    try:
+        file_bytes = _generate_excel_bytes(norm_type, headers, data_rows)
+        if max_bytes is not None and len(file_bytes) > max_bytes:
+            conn.send(
+                (
+                    "err",
+                    "REPORT_EXPORT_MAX_BYTES_EXCEEDED",
+                    f"Generated XLSX artifact ({len(file_bytes)} bytes) exceeds maximum "
+                    f"allowed size ({max_bytes} bytes).",
+                )
+            )
+            return
+        conn.send(("ok", file_bytes))
+    except Exception as exc:
+        conn.send(("err", "REPORT_EXPORT_GENERATION_FAILED", str(exc)))
+    finally:
+        conn.close()
+
+
 class ReportService:
     """Service generating administrative reports, computing dashboard metrics, and exporting Excel workbooks."""
 
+    SUPPORTED_REPORT_TYPES = {
+        "STUDENT_CONTRIBUTIONS",
+        "STUDENT_CONTRIBUTION",
+        "ALUMNI_CONTRIBUTIONS",
+        "ALUMNI_CONTRIBUTION",
+        "ALUMNI_CONSISTENCY",
+        "ALUMNI_CONSISTENCY_REPORT",
+        "INACTIVE_VOLUNTEERS",
+        "INACTIVE_VOLUNTEER",
+        "INTERVIEW_AVAILABILITY",
+        "INTERVIEW_AVAILABILITY_REPORT",
+        "ORGANISATION_CONTRIBUTIONS",
+        "ORGANISATION_CONTRIBUTION",
+    }
+
     def __init__(self, repo: ReportRepository | None = None) -> None:
         self.repo = repo or report_repository
+
+    def normalize_report_type(self, report_type: str) -> str:
+        """Normalize and validate report_type."""
+        norm_type = report_type.upper().replace("-", "_").strip()
+        if norm_type not in self.SUPPORTED_REPORT_TYPES:
+            raise DomainException(
+                f"Unknown report type: '{report_type}'.",
+                status_code=400,
+                code="INVALID_REPORT_TYPE",
+            )
+        return norm_type
+
+    async def _collect_all_pages(
+        self,
+        fetch_page: Callable[[int, int], Awaitable[Any]],
+        page_size: int = 100,
+        max_rows: int | None = None,
+    ) -> list[Any]:
+        """Iterate through all paginated pages so exports never silently truncate."""
+        all_items: list[Any] = []
+        page = 1
+        while True:
+            res = await fetch_page(page, page_size)
+            if max_rows is not None and getattr(res, "total", 0) > max_rows:
+                raise DomainException(
+                    f"Export exceeds maximum allowed row limit ({max_rows} rows; matched {res.total}). "
+                    "Please narrow your date range or filters.",
+                    status_code=422,
+                    code="REPORT_EXPORT_MAX_ROWS_EXCEEDED",
+                )
+            all_items.extend(res.items)
+            if max_rows is not None and len(all_items) > max_rows:
+                raise DomainException(
+                    f"Export exceeds maximum allowed row limit ({max_rows} rows). "
+                    "Please narrow your date range or filters.",
+                    status_code=422,
+                    code="REPORT_EXPORT_MAX_ROWS_EXCEEDED",
+                )
+            if page >= res.total_pages or not res.items:
+                break
+            page += 1
+        return all_items
+
+    @staticmethod
+    def _parse_optional_datetime(value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str) and value.strip():
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def compute_request_hash(report_type: str, parameters: dict[str, Any] | None) -> str:
+        """Compute deterministic SHA-256 hash of normalized report type and public parameters."""
+        clean_params = {
+            k: v for k, v in (parameters or {}).items() if not str(k).startswith("_")
+        }
+        canonical = json.dumps(
+            {"report_type": report_type, "parameters": clean_params},
+            sort_keys=True,
+            default=str,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    async def create_or_get_active_export(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        report_type: str,
+        parameters: dict[str, Any] | None = None,
+    ) -> tuple[ReportExport, bool]:
+        """Atomically create a PENDING export job or return an existing active duplicate."""
+        norm_type = self.normalize_report_type(report_type)
+        clean_params = {
+            k: v for k, v in (parameters or {}).items() if not str(k).startswith("_")
+        }
+        req_hash = self.compute_request_hash(norm_type, clean_params)
+        expires_at = datetime.now(UTC) + timedelta(days=settings.REPORT_EXPORT_EXPIRE_DAYS)
+
+        existing_stmt = (
+            select(ReportExport)
+            .where(
+                ReportExport.requested_by_user_id == user_id,
+                ReportExport.report_type == norm_type,
+                ReportExport.request_hash == req_hash,
+                ReportExport.status.in_(["PENDING", "PROCESSING"]),
+            )
+            .order_by(ReportExport.created_at.desc())
+            .limit(1)
+        )
+        existing = (await db.execute(existing_stmt)).scalar_one_or_none()
+        if existing is not None:
+            return existing, False
+
+        exp = ReportExport(
+            requested_by_user_id=user_id,
+            report_type=norm_type,
+            parameters=clean_params,
+            request_hash=req_hash,
+            status="PENDING",
+            expires_at=expires_at,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(exp)
+                await db.flush()
+            await db.commit()
+            await db.refresh(exp)
+            return exp, True
+        except IntegrityError:
+            existing_after = (await db.execute(existing_stmt)).scalar_one_or_none()
+            if existing_after is not None:
+                return existing_after, False
+            raise
 
     async def get_admin_dashboard(
         self, db: AsyncSession, cycle_year: int | None = None
@@ -250,22 +417,32 @@ class ReportService:
             total_pages=total_pages,
         )
 
-    async def export_report_to_excel(
+    async def collect_report_rows(
         self,
         db: AsyncSession,
-        user: User,
         report_type: str,
         parameters: dict[str, Any] | None = None,
-    ) -> tuple[bytes, str, ReportExport]:
-        """Generate Excel workbook (.xlsx) with Formula Injection Sanitization."""
+        *,
+        max_rows: int | None = None,
+    ) -> tuple[str, list[str], list[list[Any]]]:
+        """Collect all paginated report rows without silently truncating."""
         params = parameters or {}
-        norm_type = report_type.upper().replace("-", "_")
+        norm_type = self.normalize_report_type(report_type)
+        start_date = self._parse_optional_datetime(params.get("start_date") or params.get("from_date"))
+        end_date = self._parse_optional_datetime(params.get("end_date") or params.get("to_date"))
+        threshold_days_raw = params.get("threshold_days")
+        threshold_days = int(threshold_days_raw) if threshold_days_raw is not None else None
 
         headers: list[str] = []
         data_rows: list[list[Any]] = []
 
         if norm_type in ("STUDENT_CONTRIBUTIONS", "STUDENT_CONTRIBUTION"):
-            res_student = await self.get_student_contributions_report(db, page=1, limit=5000)
+            items = await self._collect_all_pages(
+                lambda p, lim: self.get_student_contributions_report(
+                    db, page=p, limit=lim, start_date=start_date, end_date=end_date
+                ),
+                max_rows=max_rows,
+            )
             headers = [
                 "Volunteer ID",
                 "Student Name",
@@ -277,7 +454,7 @@ class ReportService:
                 "Hours Credited",
                 "Points Earned",
             ]
-            for s_itm in res_student.items:
+            for s_itm in items:
                 data_rows.append(
                     [
                         str(s_itm.volunteer_id),
@@ -293,7 +470,12 @@ class ReportService:
                 )
 
         elif norm_type in ("ALUMNI_CONTRIBUTIONS", "ALUMNI_CONTRIBUTION"):
-            res_alumni = await self.get_alumni_contributions_report(db, page=1, limit=5000)
+            items = await self._collect_all_pages(
+                lambda p, lim: self.get_alumni_contributions_report(
+                    db, page=p, limit=lim, start_date=start_date, end_date=end_date
+                ),
+                max_rows=max_rows,
+            )
             headers = [
                 "Volunteer ID",
                 "Alumni Name",
@@ -304,7 +486,7 @@ class ReportService:
                 "Hours Credited",
                 "Points Earned",
             ]
-            for a_itm in res_alumni.items:
+            for a_itm in items:
                 data_rows.append(
                     [
                         str(a_itm.volunteer_id),
@@ -319,7 +501,10 @@ class ReportService:
                 )
 
         elif norm_type in ("ALUMNI_CONSISTENCY", "ALUMNI_CONSISTENCY_REPORT"):
-            res_consistency = await self.get_alumni_consistency_report(db, page=1, limit=5000)
+            items = await self._collect_all_pages(
+                lambda p, lim: self.get_alumni_consistency_report(db, page=p, limit=lim),
+                max_rows=max_rows,
+            )
             headers = [
                 "Volunteer ID",
                 "Alumni Name",
@@ -328,7 +513,7 @@ class ReportService:
                 "Years Active",
                 "Consistent Volunteer",
             ]
-            for c_itm in res_consistency.items:
+            for c_itm in items:
                 data_rows.append(
                     [
                         str(c_itm.volunteer_id),
@@ -341,7 +526,12 @@ class ReportService:
                 )
 
         elif norm_type in ("INACTIVE_VOLUNTEERS", "INACTIVE_VOLUNTEER"):
-            res_inactive = await self.get_inactive_volunteers_report(db, page=1, limit=5000)
+            items = await self._collect_all_pages(
+                lambda p, lim: self.get_inactive_volunteers_report(
+                    db, threshold_days=threshold_days, page=p, limit=lim
+                ),
+                max_rows=max_rows,
+            )
             headers = [
                 "Volunteer ID",
                 "Name",
@@ -351,7 +541,7 @@ class ReportService:
                 "Last Activity Date",
                 "Days Inactive",
             ]
-            for in_itm in res_inactive.items:
+            for in_itm in items:
                 data_rows.append(
                     [
                         str(in_itm.volunteer_id),
@@ -369,7 +559,10 @@ class ReportService:
                 )
 
         elif norm_type in ("INTERVIEW_AVAILABILITY", "INTERVIEW_AVAILABILITY_REPORT"):
-            res_interview = await self.get_interview_availability_report(db, page=1, limit=5000)
+            items = await self._collect_all_pages(
+                lambda p, lim: self.get_interview_availability_report(db, page=p, limit=lim),
+                max_rows=max_rows,
+            )
             headers = [
                 "Volunteer ID",
                 "Name",
@@ -382,7 +575,7 @@ class ReportService:
                 "Email",
                 "Contact Masked",
             ]
-            for iv_itm in res_interview.items:
+            for iv_itm in items:
                 data_rows.append(
                     [
                         str(iv_itm.volunteer_id),
@@ -399,7 +592,12 @@ class ReportService:
                 )
 
         elif norm_type in ("ORGANISATION_CONTRIBUTIONS", "ORGANISATION_CONTRIBUTION"):
-            res_org = await self.get_organisation_contributions_report(db, page=1, limit=5000)
+            items = await self._collect_all_pages(
+                lambda p, lim: self.get_organisation_contributions_report(
+                    db, page=p, limit=lim, start_date=start_date, end_date=end_date
+                ),
+                max_rows=max_rows,
+            )
             headers = [
                 "Organisation",
                 "Volunteers Count",
@@ -407,7 +605,7 @@ class ReportService:
                 "Hours Credited",
                 "Points Earned",
             ]
-            for org_itm in res_org.items:
+            for org_itm in items:
                 data_rows.append(
                     [
                         org_itm.organisation_name,
@@ -417,17 +615,103 @@ class ReportService:
                         org_itm.total_points_earned,
                     ]
                 )
-        else:
+
+        if max_rows is not None and len(data_rows) > max_rows:
             raise DomainException(
-                f"Unknown report type: '{report_type}'.",
-                status_code=400,
-                code="INVALID_REPORT_TYPE",
+                f"Export exceeds maximum allowed row limit ({max_rows} rows).",
+                status_code=422,
+                code="REPORT_EXPORT_MAX_ROWS_EXCEEDED",
             )
 
-        # Generate Excel workbook off the event loop in threadpool
-        file_bytes = await asyncio.to_thread(_generate_excel_bytes, norm_type, headers, data_rows)
+        return norm_type, headers, data_rows
 
-        # Track export record
+    async def build_excel_bytes(
+        self,
+        norm_type: str,
+        headers: list[str],
+        data_rows: list[list[Any]],
+        *,
+        max_bytes: int | None = None,
+    ) -> tuple[bytes, str, int]:
+        """Generate sanitized XLSX bytes in a terminable subprocess outside any DB transaction."""
+        ctx = multiprocessing.get_context("spawn")
+        parent_conn, child_conn = ctx.Pipe(duplex=False)
+        proc = ctx.Process(
+            target=_mp_generate_excel_worker,
+            args=(child_conn, norm_type, headers, data_rows, max_bytes),
+            daemon=True,
+        )
+        proc.start()
+        child_conn.close()
+
+        try:
+            while proc.is_alive():
+                if parent_conn.poll():
+                    break
+                await asyncio.sleep(0.02)
+
+            if parent_conn.poll():
+                payload = parent_conn.recv()
+            else:
+                await asyncio.to_thread(proc.join, 1.0)
+                if parent_conn.poll():
+                    payload = parent_conn.recv()
+                else:
+                    raise RuntimeError(
+                        f"Excel generation subprocess exited unexpectedly (code={proc.exitcode})."
+                    )
+
+            if payload[0] == "err":
+                _, code, message = payload
+                status_code = 422 if code == "REPORT_EXPORT_MAX_BYTES_EXCEEDED" else 500
+                raise DomainException(message, status_code=status_code, code=code)
+
+            file_bytes: bytes = payload[1]
+            filename = f"{norm_type.lower()}_{int(time.time())}.xlsx"
+            return file_bytes, filename, len(data_rows)
+        except BaseException:
+            if proc.is_alive():
+                proc.terminate()
+                proc.join(timeout=1.0)
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join(timeout=1.0)
+            raise
+        finally:
+            parent_conn.close()
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=1.0)
+
+    async def _build_excel_payload(
+        self,
+        db: AsyncSession,
+        report_type: str,
+        parameters: dict[str, Any] | None = None,
+        *,
+        max_rows: int | None = None,
+        max_bytes: int | None = None,
+    ) -> tuple[bytes, str, int]:
+        """Build complete, non-truncated Excel workbook bytes and row count."""
+        norm_type, headers, data_rows = await self.collect_report_rows(
+            db, report_type, parameters, max_rows=max_rows
+        )
+        return await self.build_excel_bytes(
+            norm_type, headers, data_rows, max_bytes=max_bytes
+        )
+
+    async def export_report_to_excel(
+        self,
+        db: AsyncSession,
+        user: User,
+        report_type: str,
+        parameters: dict[str, Any] | None = None,
+    ) -> tuple[bytes, str, ReportExport]:
+        """Generate Excel workbook (.xlsx) with Formula Injection Sanitization."""
+        params = dict(parameters or {})
+        norm_type = self.normalize_report_type(report_type)
+        file_bytes, filename, record_count = await self._build_excel_payload(db, norm_type, params)
+
         expires_at = datetime.now(UTC) + timedelta(days=settings.REPORT_EXPORT_EXPIRE_DAYS)
         export_record = await self.repo.create_report_export(
             db=db,
@@ -436,10 +720,18 @@ class ReportService:
             parameters=params,
             expires_at=expires_at,
         )
+        updated_params = dict(export_record.parameters or {})
+        updated_params["_record_count"] = record_count
+        updated_params["_filename"] = filename
+        export_record.parameters = updated_params
+        export_record.request_hash = self.compute_request_hash(norm_type, params)
+        export_record.record_count = record_count
+        export_record.artifact_filename = filename
+        export_record.artifact_bytes = file_bytes
+        export_record.completed_at = datetime.now(UTC)
         export_record.status = "COMPLETED"
         await db.commit()
 
-        filename = f"{norm_type.lower()}_{int(time.time())}.xlsx"
         return file_bytes, filename, export_record
 
 

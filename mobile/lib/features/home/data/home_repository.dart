@@ -63,28 +63,27 @@ class HomeRepository {
     return [];
   }
 
-  /// Fetch current volunteer's registrations mapped by eventId
+  /// Fetch current volunteer's registrations mapped by eventId (propagates errors)
   Future<Map<String, EventRegistrationModel>> getRegistrations(
-      {int limit = 20}) async {
-    try {
-      final response = await _apiClient.get<Map<String, dynamic>>(
-        '/registrations/me',
-        queryParameters: {'limit': limit, 'page': 1},
-      );
+      {int limit = 20, int? cycleYear}) async {
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      '/registrations/me',
+      queryParameters: {
+        'limit': limit,
+        'page': 1,
+        if (cycleYear != null) 'cycle_year': cycleYear,
+      },
+    );
 
-      if (response.data != null && response.data!['items'] is List) {
-        final items = response.data!['items'] as List;
-        final map = <String, EventRegistrationModel>{};
-        for (final item in items) {
-          final reg =
-              EventRegistrationModel.fromJson(item as Map<String, dynamic>);
-          map[reg.eventId] = reg;
-        }
-        return map;
+    if (response.data != null && response.data!['items'] is List) {
+      final items = response.data!['items'] as List;
+      final map = <String, EventRegistrationModel>{};
+      for (final item in items) {
+        final reg =
+            EventRegistrationModel.fromJson(item as Map<String, dynamic>);
+        map[reg.eventId] = reg;
       }
-    } catch (_) {
-      // Fallback empty registrations map if endpoint fails or not found
-      return {};
+      return map;
     }
     return {};
   }

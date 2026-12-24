@@ -15,28 +15,27 @@ class MoreRepository {
 
   MoreRepository({required ApiClient apiClient}) : _apiClient = apiClient;
 
-  /// Fetch in-app notifications
+  /// Fetch paginated in-app notifications (propagates errors to caller)
   Future<NotificationListModel?> getNotifications({
     bool unreadOnly = false,
     int page = 1,
     int limit = 20,
   }) async {
-    try {
-      final response = await _apiClient.get<Map<String, dynamic>>(
-        '/notifications/me',
-        queryParameters: {
-          'unread_only': unreadOnly,
-          'page': page,
-          'limit': limit,
-        },
-      );
-      if (response.data != null) {
-        return NotificationListModel.fromJson(response.data!);
-      }
-    } catch (_) {
-      return null;
+    final response = await _apiClient.get<Map<String, dynamic>>(
+      '/notifications/me',
+      queryParameters: {
+        'unread_only': unreadOnly,
+        'page': page,
+        'limit': limit,
+      },
+    );
+    if (response.data != null) {
+      return NotificationListModel.fromJson(response.data!);
     }
-    return null;
+    throw const ApiException(
+      code: 'EMPTY_RESPONSE',
+      message: 'Failed to retrieve notifications from server.',
+    );
   }
 
   /// Mark single notification as read

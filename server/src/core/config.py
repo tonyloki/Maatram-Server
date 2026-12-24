@@ -250,6 +250,21 @@ class Settings(BaseSettings):
 
     # Reporting Settings
     REPORT_EXPORT_EXPIRE_DAYS: int = 7
+    REPORT_EXPORT_MAX_ROWS: int = Field(default=50_000, gt=0)
+    REPORT_EXPORT_MAX_BYTES: int = Field(default=25 * 1024 * 1024, gt=0)
+    REPORT_EXPORT_MAX_DURATION_SECONDS: float = Field(default=300.0, gt=0)
+    REPORT_EXPORT_LEASE_SECONDS: int = Field(default=120, gt=0)
+    REPORT_EXPORT_HEARTBEAT_SECONDS: float = Field(default=30.0, gt=0)
+
+    @model_validator(mode="after")
+    def validate_report_export_settings(self) -> "Settings":
+        """Ensure heartbeat interval is strictly shorter than lease duration."""
+        if self.REPORT_EXPORT_HEARTBEAT_SECONDS >= self.REPORT_EXPORT_LEASE_SECONDS:
+            raise ValueError(
+                "REPORT_EXPORT_HEARTBEAT_SECONDS must be strictly less than "
+                "REPORT_EXPORT_LEASE_SECONDS."
+            )
+        return self
 
 
 settings = Settings()

@@ -13,7 +13,9 @@ abstract final class MaatramColors {
   static const Color warmBorder =
       Color(0xFFEFECE6); // Organic warm neutral border
   static const Color secondaryText =
-      Color(0xFF827D73); // Warm muted slate secondary text
+      Color(0xFF827D73); // Warm muted slate secondary text (large/decorative)
+  static const Color secondaryTextAccessible =
+      Color(0xFF635E56); // WCAG AA compliant (~5.5:1) secondary text for small copy
 
   // Gold Scale
   static const Color goldLight = Color(0xFFFFF7E0);

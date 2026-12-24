@@ -16,7 +16,9 @@ abstract final class MaatramMotion {
 
   /// Check whether the user has requested reduced motion in system accessibility settings.
   static bool isReducedMotion(BuildContext context) {
-    return MediaQuery.maybeOf(context)?.accessibleNavigation ?? false;
+    final mq = MediaQuery.maybeOf(context);
+    return (mq?.disableAnimations ?? false) ||
+        (mq?.accessibleNavigation ?? false);
   }
 
   /// Get effective duration considering reduced-motion accessibility setting.

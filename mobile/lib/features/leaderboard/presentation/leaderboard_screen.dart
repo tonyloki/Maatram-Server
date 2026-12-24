@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/animations/fade_slide_in.dart';
 import '../../../core/models/leaderboard_model.dart';
+import '../../../core/state/year_filter_provider.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/theme/radii.dart';
 import '../../../core/theme/shadows.dart';
@@ -21,6 +22,9 @@ class LeaderboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(leaderboardControllerProvider);
+    final selectedYear = ref.watch(yearFilterProvider);
+    final currentYear = DateTime.now().year;
+    final availableYears = [currentYear, currentYear - 1, currentYear - 2];
     final displayItems = state.items;
 
     // Partition into Top 3 and remaining
@@ -58,7 +62,7 @@ class LeaderboardScreen extends ConsumerWidget {
               ),
               padding: const EdgeInsets.only(bottom: 32),
               children: [
-                // 1. Header: "Leaderboard"
+                // 1. Header: "Leaderboard" + Year Selector
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     MaatramSpacing.md,
@@ -66,25 +70,70 @@ class LeaderboardScreen extends ConsumerWidget {
                     MaatramSpacing.md,
                     MaatramSpacing.xs,
                   ),
-                  child: Column(
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Leaderboard',
-                        style: MaatramTypography.headlineLarge.copyWith(
-                          fontFamily: 'Georgia',
-                          fontSize: 26,
-                          fontWeight: FontWeight.bold,
-                          color: MaatramColors.deepNavy,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Leaderboard',
+                              style: MaatramTypography.headlineLarge.copyWith(
+                                fontFamily: 'Georgia',
+                                fontSize: 26,
+                                fontWeight: FontWeight.bold,
+                                color: MaatramColors.deepNavy,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Recognizing dedication in $selectedYear.',
+                              style: const TextStyle(
+                                fontFamily: 'Roboto',
+                                fontSize: 13,
+                                color: MaatramColors.secondaryText,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Recognizing dedication and community service.',
-                        style: TextStyle(
-                          fontFamily: 'Roboto',
-                          fontSize: 13,
-                          color: MaatramColors.secondaryText,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: MaatramColors.warmBorder),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<int>(
+                            value: availableYears.contains(selectedYear)
+                                ? selectedYear
+                                : currentYear,
+                            icon: const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 18,
+                              color: MaatramColors.deepNavy,
+                            ),
+                            style: const TextStyle(
+                              fontFamily: 'Roboto',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: MaatramColors.deepNavy,
+                            ),
+                            items: availableYears
+                                .map((y) => DropdownMenuItem<int>(
+                                      value: y,
+                                      child: Text('$y'),
+                                    ))
+                                .toList(),
+                            onChanged: (y) {
+                              if (y != null && y != selectedYear) {
+                                ref.read(yearFilterProvider.notifier).setYear(y);
+                              }
+                            },
+                          ),
                         ),
                       ),
                     ],
@@ -133,6 +182,63 @@ class LeaderboardScreen extends ConsumerWidget {
                     child: Padding(
                       padding: EdgeInsets.all(48.0),
                       child: CircularProgressIndicator(color: MaatramColors.primaryGold),
+                    ),
+                  )
+                else if (state.errorMessage != null && displayItems.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(MaatramSpacing.md),
+                    child: Container(
+                      padding: const EdgeInsets.all(MaatramSpacing.xl),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: MaatramRadii.cardRadius,
+                        border: Border.all(color: MaatramColors.warmBorder),
+                        boxShadow: MaatramShadows.card,
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 48,
+                            color: MaatramColors.errorDark,
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Unable to Load Leaderboard',
+                            style: TextStyle(
+                              fontFamily: 'Georgia',
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: MaatramColors.deepNavy,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            state.errorMessage!,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: MaatramColors.secondaryText,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            onPressed: () => ref
+                                .read(leaderboardControllerProvider.notifier)
+                                .refresh(),
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: const Text('Retry'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: MaatramColors.primaryGold,
+                              foregroundColor: MaatramColors.deepNavy,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 else if (displayItems.isEmpty)
@@ -219,6 +325,80 @@ class LeaderboardScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
+                  // 5. Pagination Footer (Load More / End of List / Load-More Error)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      MaatramSpacing.md,
+                      MaatramSpacing.md,
+                      MaatramSpacing.md,
+                      0,
+                    ),
+                    child: Column(
+                      children: [
+                        if (state.loadMoreError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              state.loadMoreError!,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: MaatramColors.errorDark,
+                              ),
+                            ),
+                          ),
+                        if (state.isLoadingMore)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: CircularProgressIndicator(
+                              color: MaatramColors.primaryGold,
+                            ),
+                          )
+                        else if (state.hasMore)
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: () => ref
+                                  .read(leaderboardControllerProvider.notifier)
+                                  .loadMore(),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: MaatramColors.deepNavy,
+                                side: const BorderSide(
+                                    color: MaatramColors.warmBorder),
+                                backgroundColor: Colors.white,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                              ),
+                              child: Text(
+                                state.loadMoreError != null
+                                    ? 'Retry Loading More'
+                                    : 'Load More (${displayItems.length} of ${state.total})',
+                                style: const TextStyle(
+                                  fontFamily: 'Roboto',
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Text(
+                              'Showing all ${displayItems.length} ranked volunteers for $selectedYear',
+                              style: const TextStyle(
+                                fontFamily: 'Roboto',
+                                fontSize: 12,
+                                color: MaatramColors.secondaryText,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ],
               ],
             ),

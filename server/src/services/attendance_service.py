@@ -1,11 +1,13 @@
 """Attendance Tracking & Hours Management domain service."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
@@ -397,6 +399,7 @@ class AttendanceService:
         )
 
         # Check if gamification points were already awarded for this event
+        event = record.registration.event
         event_id = record.registration.event_id
         vol_profile_id = record.registration.volunteer_profile_id
 
@@ -407,6 +410,7 @@ class AttendanceService:
         )
         tx_res = await db.execute(stmt)
         original_tx = tx_res.scalar_one_or_none()
+        ledger_updated = False
 
         if original_tx:
             # Event was already completed and points awarded. Generate compensating transaction!
@@ -446,6 +450,8 @@ class AttendanceService:
                     cycle_year=original_tx.cycle_year,
                 )
                 db.add(compensating_tx)
+                await db.flush()
+                ledger_updated = True
 
                 self._record_audit_log(
                     db=db,
@@ -460,6 +466,101 @@ class AttendanceService:
                     },
                     reason=data.reason,
                 )
+        elif event and event.status == "COMPLETED" and new_duration > 0:
+            # Event was completed while volunteer was INCOMPLETE/ABSENT; issue initial completion award
+            new_hours = self._calculate_hours_credited(new_duration)
+            new_qualifying = new_duration >= settings.EVENT_QUALIFICATION_MIN_MINUTES
+            new_event_points = Decimal("10.00") if new_qualifying else Decimal("0.00")
+            new_hour_points = (new_hours * Decimal("2.00")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            total_points = new_event_points + new_hour_points
+
+            if total_points > Decimal("0.00") or new_hours > Decimal("0.00"):
+                tz_name = event.timezone or "Asia/Kolkata"
+                try:
+                    tz: Any = ZoneInfo(tz_name)
+                except ZoneInfoNotFoundError:
+                    tz = timezone(timedelta(hours=5, minutes=30))
+                ref_dt = event.start_time or new_in
+                if ref_dt.tzinfo is None:
+                    ref_dt = ref_dt.replace(tzinfo=UTC)
+                cycle_year = ref_dt.astimezone(tz).year
+
+                award_tx = PointTransaction(
+                    volunteer_profile_id=vol_profile_id,
+                    event_id=event_id,
+                    event_points=new_event_points,
+                    hour_points=new_hour_points,
+                    total_points=total_points,
+                    hours_credited=new_hours,
+                    transaction_type="EVENT_COMPLETION",
+                    awarded_by_user_id=current_user.id,
+                    reason=f"Event completion award (after attendance correction): {data.reason}",
+                    cycle_year=cycle_year,
+                )
+                try:
+                    async with db.begin_nested():
+                        db.add(award_tx)
+                        await db.flush()
+                    ledger_updated = True
+                    self._record_audit_log(
+                        db=db,
+                        actor_id=current_user.id,
+                        action="POINT_LEDGER_CORRECTION_AWARD",
+                        resource_type="POINT_TRANSACTION",
+                        resource_id=str(award_tx.id),
+                        new_state={
+                            "event_id": str(event_id),
+                            "total_points": str(total_points),
+                            "hours_credited": str(new_hours),
+                            "cycle_year": cycle_year,
+                        },
+                        reason=data.reason,
+                    )
+                except IntegrityError:
+                    # Concurrent transaction already inserted EVENT_COMPLETION; fetch and compute delta
+                    tx_res = await db.execute(stmt)
+                    existing_tx = tx_res.scalars().first()
+                    if existing_tx and old_duration is not None:
+                        old_hours = self._calculate_hours_credited(old_duration)
+                        old_qualifying = old_duration >= settings.EVENT_QUALIFICATION_MIN_MINUTES
+                        old_ev_pts = Decimal("10.00") if old_qualifying else Decimal("0.00")
+                        old_hr_pts = (old_hours * Decimal("2.00")).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
+                        diff_ev = new_event_points - old_ev_pts
+                        diff_hr = new_hour_points - old_hr_pts
+                        diff_tot = diff_ev + diff_hr
+                        diff_hrs = (new_hours - old_hours).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
+                        if diff_tot != Decimal("0.00") or diff_hrs != Decimal("0.00"):
+                            comp_tx = PointTransaction(
+                                volunteer_profile_id=vol_profile_id,
+                                event_id=event_id,
+                                related_transaction_id=existing_tx.id,
+                                event_points=diff_ev,
+                                hour_points=diff_hr,
+                                total_points=diff_tot,
+                                hours_credited=diff_hrs,
+                                transaction_type="COMPENSATION_REVERSAL",
+                                awarded_by_user_id=current_user.id,
+                                reason=f"Compensating adjustment for attendance correction: {data.reason}",
+                                cycle_year=existing_tx.cycle_year,
+                            )
+                            db.add(comp_tx)
+                            await db.flush()
+                            ledger_updated = True
+
+        if ledger_updated:
+            from src.services.achievement_engine import achievement_engine
+
+            await achievement_engine.evaluate_volunteer(
+                db,
+                volunteer_profile_id=vol_profile_id,
+                trigger_source="ATTENDANCE_CORRECTION",
+            )
 
         await db.commit()
         reloaded = await attendance_repository.get_by_id(db, record.id)

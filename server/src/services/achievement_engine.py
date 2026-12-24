@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -510,26 +510,40 @@ class AchievementEngine:
             or (vp.alumni_profile and vp.alumni_profile.college_name)
         )
 
-        # Ledger points and verified hours (filtered by cycle_year only if explicitly requested)
-        pt_stmt = select(
+        # Combined aggregate query for ledger points, verified hours, distinct completed events, and rank-year points
+        rank_year = cycle_year or datetime.now(UTC).year
+        pt_agg_stmt = select(
             func.coalesce(func.sum(PointTransaction.total_points), Decimal("0.00")),
             func.coalesce(func.sum(PointTransaction.hours_credited), Decimal("0.00")),
+            func.count(
+                func.distinct(
+                    case(
+                        (
+                            (PointTransaction.transaction_type == "EVENT_COMPLETION")
+                            & (PointTransaction.event_id.isnot(None)),
+                            PointTransaction.event_id,
+                        ),
+                        else_=None,
+                    )
+                )
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (PointTransaction.cycle_year == rank_year, PointTransaction.total_points),
+                        else_=Decimal("0.00"),
+                    )
+                ),
+                Decimal("0.00"),
+            ),
         ).where(PointTransaction.volunteer_profile_id == volunteer_profile_id)
         if cycle_year is not None:
-            pt_stmt = pt_stmt.where(PointTransaction.cycle_year == cycle_year)
-        pts_row = (await db.execute(pt_stmt)).one()
+            pt_agg_stmt = pt_agg_stmt.where(PointTransaction.cycle_year == cycle_year)
+        pts_row = (await db.execute(pt_agg_stmt)).one()
         total_points = Decimal(str(pts_row[0] or "0.00"))
         verified_hours = Decimal(str(pts_row[1] or "0.00"))
-
-        # Distinct verified events count directly from PointTransaction
-        ev_cnt_stmt = select(func.count(func.distinct(PointTransaction.event_id))).where(
-            PointTransaction.volunteer_profile_id == volunteer_profile_id,
-            PointTransaction.transaction_type == "EVENT_COMPLETION",
-            PointTransaction.event_id.isnot(None),
-        )
-        if cycle_year is not None:
-            ev_cnt_stmt = ev_cnt_stmt.where(PointTransaction.cycle_year == cycle_year)
-        verified_events_count = int((await db.execute(ev_cnt_stmt)).scalar_one() or 0)
+        verified_events_count = int(pts_row[2] or 0)
+        vol_year_pts = Decimal(str(pts_row[3] or "0.00"))
 
         # Event categories + event dates (in event timezone) for streak and diversity calculation
         ev_stmt = (
@@ -603,25 +617,19 @@ class AchievementEngine:
                     early_event_ids.add(ev_id)
         early_count = len(early_event_ids)
 
-        # Current leaderboard rank (for selected year or current year)
-        rank_year = cycle_year or datetime.now(UTC).year
-        vol_year_pts_stmt = select(
-            func.coalesce(func.sum(PointTransaction.total_points), Decimal("0.00"))
-        ).where(
-            PointTransaction.volunteer_profile_id == volunteer_profile_id,
-            PointTransaction.cycle_year == rank_year,
-        )
-        vol_year_pts = Decimal(str((await db.execute(vol_year_pts_stmt)).scalar_one() or "0.00"))
+        # Current leaderboard rank (for selected year or current year) via SQL COUNT subquery
         current_rank: int | None = None
         if vol_year_pts > Decimal("0.00"):
-            ahead_stmt = (
-                select(func.count())
-                .select_from(PointTransaction)
+            ahead_subq = (
+                select(PointTransaction.volunteer_profile_id)
                 .where(PointTransaction.cycle_year == rank_year)
                 .group_by(PointTransaction.volunteer_profile_id)
                 .having(func.sum(PointTransaction.total_points) > vol_year_pts)
+                .subquery()
             )
-            ahead_count = len((await db.execute(ahead_stmt)).all())
+            ahead_count = int(
+                (await db.execute(select(func.count()).select_from(ahead_subq))).scalar_one() or 0
+            )
             current_rank = ahead_count + 1
 
         return VolunteerMetricsSnapshot(
@@ -805,9 +813,11 @@ class AchievementEngine:
         *,
         include_leaderboard_rank: bool = False,
         trigger_source: str = "SYSTEM",
+        definitions: list[AchievementDefinition] | None = None,
     ) -> int:
         """Evaluate all active non-period (and optionally rank) badges for a volunteer."""
-        definitions = await self.ensure_official_catalogue(db)
+        if definitions is None:
+            definitions = await self.ensure_official_catalogue(db)
         metrics = await self.collect_volunteer_metrics(db, volunteer_profile_id, cycle_year=None)
 
         vp_user_id = (

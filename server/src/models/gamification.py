@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -76,6 +77,18 @@ class PointTransaction(Base, UUIDPrimaryKeyMixin):
         ),
         Index("ix_points_volunteer_cycle", "volunteer_profile_id", "cycle_year"),
         Index("ix_points_cycle_points", "cycle_year", "total_points"),
+        Index(
+            "uq_point_transactions_event_completion",
+            "event_id",
+            "volunteer_profile_id",
+            unique=True,
+            postgresql_where=text(
+                "transaction_type = 'EVENT_COMPLETION' AND event_id IS NOT NULL"
+            ),
+            sqlite_where=text(
+                "transaction_type = 'EVENT_COMPLETION' AND event_id IS NOT NULL"
+            ),
+        ),
     )
 
     volunteer_profile: Mapped["VolunteerProfile"] = relationship(

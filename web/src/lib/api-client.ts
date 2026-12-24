@@ -11,10 +11,27 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 
-// Configurable, environment-aware timeout defaults
-const DEFAULT_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_API_TIMEOUT_MS) || 30000; // 30 seconds
-const DEFAULT_UPLOAD_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_API_UPLOAD_TIMEOUT_MS) || 60000; // 60 seconds
+// Configurable, environment-aware timeout defaults (request-specific policies)
+const DEFAULT_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_API_TIMEOUT_MS) || 10000; // 10s ordinary requests
+const DASHBOARD_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_API_DASHBOARD_TIMEOUT_MS) || 15000; // 15s dashboards/reports
+const DEFAULT_UPLOAD_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_API_UPLOAD_TIMEOUT_MS) || 60000; // 60s uploads/exports
 const SLOW_CONNECTION_THRESHOLD_MS = Number(process.env.NEXT_PUBLIC_API_SLOW_WARNING_MS) || 5000; // 5 seconds
+
+function getRequestTimeoutMs(endpoint: string, customTimeoutMs?: number): number {
+  if (customTimeoutMs !== undefined) return customTimeoutMs;
+  if (endpoint.includes("/export") || endpoint.includes("/media")) {
+    return DEFAULT_UPLOAD_TIMEOUT_MS;
+  }
+  if (
+    endpoint.includes("/dashboard") ||
+    endpoint.includes("/reports") ||
+    endpoint.includes("/leaderboard") ||
+    endpoint.includes("/achievements")
+  ) {
+    return DASHBOARD_TIMEOUT_MS;
+  }
+  return DEFAULT_TIMEOUT_MS;
+}
 
 // Strictly in-memory token store (Never persisted in browser storage)
 let inMemoryAccessToken: string | null = null;
@@ -150,7 +167,8 @@ export class ApiError extends Error {
 export async function apiClient<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = (options.method || "GET").toUpperCase();
   const isGet = method === "GET";
-  const shouldDedupeAndCache = isGet && !options.skipCache && !options.forceFresh;
+  const shouldDedupeAndCache =
+    isGet && !options.skipCache && !options.forceFresh && !options.signal;
 
   const authKey = options.bearerTokenOverride || inMemoryAccessToken || "anon";
   const cacheKey = `${endpoint}::${JSON.stringify(options.params || {})}::${authKey}`;
@@ -179,11 +197,12 @@ export async function apiClient<T>(endpoint: string, options: ApiRequestOptions 
       params,
       headers: customHeaders,
       skipAuthRefresh,
-      timeoutMs = DEFAULT_TIMEOUT_MS,
+      timeoutMs: customTimeoutMs,
       bearerTokenOverride,
       signal: userSignal,
       ...fetchOptions
     } = options;
+    const timeoutMs = getRequestTimeoutMs(endpoint, customTimeoutMs);
 
     let url = `${API_BASE}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
 
@@ -224,10 +243,15 @@ export async function apiClient<T>(endpoint: string, options: ApiRequestOptions 
     // Set up timeout controller
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const onUserAbort = () => controller.abort();
 
     // Link user signal if provided
     if (userSignal) {
-      userSignal.addEventListener("abort", () => controller.abort());
+      if (userSignal.aborted) {
+        controller.abort();
+      } else {
+        userSignal.addEventListener("abort", onUserAbort, { once: true });
+      }
     }
 
     // Track slow connection notification
@@ -249,12 +273,18 @@ export async function apiClient<T>(endpoint: string, options: ApiRequestOptions 
     } catch (err: unknown) {
       clearTimeout(timeoutId);
       if (err instanceof Error && err.name === "AbortError") {
+        if (userSignal?.aborted) {
+          throw new ApiError(0, "Request cancelled", err);
+        }
         throw new ApiError(408, `Request timeout: Backend did not respond within ${timeoutMs / 1000}s`);
       }
       throw new ApiError(0, "Network error: Unable to connect to Maatram API backend.", err);
     } finally {
       clearTimeout(timeoutId);
       clearTimeout(slowTimer);
+      if (userSignal) {
+        userSignal.removeEventListener("abort", onUserAbort);
+      }
       if (isMarkedSlow) {
         activeSlowRequestsCount = Math.max(0, activeSlowRequestsCount - 1);
         notifySlowConnectionChange();
@@ -302,8 +332,9 @@ export async function apiClient<T>(endpoint: string, options: ApiRequestOptions 
   };
 
   const executeRequest = async (): Promise<T> => {
-    // Only safe idempotent GET requests are eligible for retry
-    const maxRetries = isGet && !options.skipRetry ? (options.maxRetries ?? 2) : 0;
+    // Only safe idempotent non-auth GET requests are eligible for bounded retry (max 1 retry by default)
+    const isAuthEndpoint = endpoint.includes("/auth/");
+    const maxRetries = isGet && !isAuthEndpoint && !options.skipRetry ? (options.maxRetries ?? 1) : 0;
     let lastError: unknown;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -312,8 +343,8 @@ export async function apiClient<T>(endpoint: string, options: ApiRequestOptions 
       } catch (err: unknown) {
         lastError = err;
         if (attempt < maxRetries && isRetryableError(err)) {
-          // Bounded exponential backoff with jitter: 1s, 2s + 0-300ms jitter
-          const backoffDelay = Math.min(1000 * Math.pow(2, attempt) + Math.random() * 300, 5000);
+          // Bounded exponential backoff with jitter: 800ms + 0-300ms jitter
+          const backoffDelay = Math.min(800 * Math.pow(2, attempt) + Math.random() * 300, 3000);
           await new Promise((res) => setTimeout(res, backoffDelay));
           continue;
         }

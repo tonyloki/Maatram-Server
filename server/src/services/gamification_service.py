@@ -6,6 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -350,7 +351,7 @@ class GamificationService:
                 is_qual = dur >= settings.EVENT_QUALIFICATION_MIN_MINUTES
                 ev_pts, hr_pts, tot_pts, hrs = self.calculate_scoring(dur, is_qualifying=is_qual)
 
-                # Exactly-once point ledger entry
+                # Exactly-once point ledger entry (protected by partial unique index)
                 tx = PointTransaction(
                     volunteer_profile_id=reg.volunteer_profile_id,
                     event_id=event.id,
@@ -363,7 +364,12 @@ class GamificationService:
                     cycle_year=cycle_year,
                     reason=f"Event completion award: {event.title}",
                 )
-                db.add(tx)
+                try:
+                    async with db.begin_nested():
+                        db.add(tx)
+                        await db.flush()
+                except IntegrityError:
+                    continue
                 total_awarded += 1
                 total_points += tot_pts
                 total_hours += hrs
@@ -373,11 +379,45 @@ class GamificationService:
         await db.flush()
 
         # Evaluate and award achievements AFTER point transactions are flushed
+        badge_defs = (
+            await achievement_engine.ensure_official_catalogue(db) if awarded_volunteers else []
+        )
         for reg, _tot_pts, _hrs in awarded_volunteers:
-            earned_now = await self._evaluate_volunteer_achievements(
-                db, reg.volunteer_profile_id
+            earned_now = await achievement_engine.evaluate_volunteer(
+                db,
+                reg.volunteer_profile_id,
+                include_leaderboard_rank=False,
+                trigger_source="EVENT_COMPLETION",
+                definitions=badge_defs,
             )
             achievements_count += earned_now
+
+        # Batch-compute updated ranks in 1 SQL window query for thank-you emails
+        rank_map: dict[uuid.UUID, int] = {}
+        needs_rank = any(
+            reg.volunteer_profile
+            and reg.volunteer_profile.consent_record
+            and reg.volunteer_profile.consent_record.thank_you_emails
+            and reg.volunteer_profile.user
+            for reg, _tot_pts, _hrs in awarded_volunteers
+        )
+        if needs_rank:
+            totals_subq = (
+                select(
+                    PointTransaction.volunteer_profile_id.label("vp_id"),
+                    func.sum(PointTransaction.total_points).label("pts"),
+                )
+                .where(PointTransaction.cycle_year == cycle_year)
+                .group_by(PointTransaction.volunteer_profile_id)
+                .having(func.sum(PointTransaction.total_points) > Decimal("0.00"))
+                .subquery()
+            )
+            ranked_stmt = select(
+                totals_subq.c.vp_id,
+                func.rank().over(order_by=totals_subq.c.pts.desc()).label("rnk"),
+            )
+            for vp_id_row, rnk_val in (await db.execute(ranked_stmt)).all():
+                rank_map[vp_id_row] = int(rnk_val)
 
         # 2. Enqueue thank-you email outbox jobs with updated hours, points, and accurate ranks
         for reg, tot_pts, hrs in awarded_volunteers:
@@ -386,16 +426,8 @@ class GamificationService:
                 idempotency_key = f"thank_you_{event.id}_{vp.id}"
                 vol_name = f"{vp.first_name} {vp.last_name}".strip() if vp.last_name else vp.first_name
 
-                # Determine volunteer's updated rank after point credit
-                rank_str = "—"
-                try:
-                    rank_summary = await self.get_summary_by_profile_id(
-                        db, vp.id, cycle_year=cycle_year
-                    )
-                    if rank_summary.rank:
-                        rank_str = f"#{rank_summary.rank}"
-                except Exception:
-                    pass
+                rank_val = rank_map.get(vp.id)
+                rank_str = f"#{rank_val}" if rank_val else "—"
 
                 event_date_str = (
                     event.start_time.strftime("%d %B %Y")
@@ -605,18 +637,17 @@ class GamificationService:
             db=db, volunteer_profile_id=volunteer_profile_id, cycle_year=year
         )
 
-        # Determine volunteer rank on overall leaderboard
-        rank_stmt = (
-            select(func.count())
-            .select_from(PointTransaction)
-            .where(
-                PointTransaction.cycle_year == year,
-            )
+        # Determine volunteer rank on overall leaderboard via SQL COUNT subquery
+        ahead_subq = (
+            select(PointTransaction.volunteer_profile_id)
+            .where(PointTransaction.cycle_year == year)
             .group_by(PointTransaction.volunteer_profile_id)
             .having(func.sum(PointTransaction.total_points) > pts)
+            .subquery()
         )
-        rank_res = await db.execute(rank_stmt)
-        ahead_count = len(rank_res.all())
+        ahead_count = int(
+            (await db.execute(select(func.count()).select_from(ahead_subq))).scalar_one() or 0
+        )
         current_rank = ahead_count + 1 if pts > Decimal("0.00") else None
 
         return GamificationSummaryResponse(
@@ -770,13 +801,10 @@ class GamificationService:
         if not profile:
             raise NotFoundException("Volunteer profile not found.")
 
-        await achievement_engine.ensure_official_catalogue(db)
-        # Ensure onboarding/event achievements are up to date on read
-        await achievement_engine.evaluate_volunteer(
-            db, profile.id, trigger_source="PROFILE_SYNC"
-        )
-
         all_defs = await gamification_repository.list_active_achievement_definitions(db)
+        if not all_defs:
+            await achievement_engine.ensure_official_catalogue(db)
+            all_defs = await gamification_repository.list_active_achievement_definitions(db)
         if category:
             all_defs = [d for d in all_defs if d.category.lower() == category.strip().lower()]
 
@@ -824,12 +852,18 @@ class GamificationService:
         if not profile:
             raise NotFoundException("Volunteer profile not found.")
 
-        await achievement_engine.ensure_official_catalogue(db)
         defn = (
             await db.execute(
                 select(AchievementDefinition).where(AchievementDefinition.id == badge_id)
             )
         ).scalar_one_or_none()
+        if not defn:
+            await achievement_engine.ensure_official_catalogue(db)
+            defn = (
+                await db.execute(
+                    select(AchievementDefinition).where(AchievementDefinition.id == badge_id)
+                )
+            ).scalar_one_or_none()
         if not defn:
             raise NotFoundException("Badge definition not found.")
 
