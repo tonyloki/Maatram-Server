@@ -16,6 +16,7 @@ from src.models.notifications import Notification
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
 from src.services.gamification_service import gamification_service
+from tests.completion_helpers import seed_recap
 
 
 async def _make_user_and_login(
@@ -107,7 +108,9 @@ async def test_e2e_notification_view_badge_detail_and_lifetime_preservation(
     )
     await async_db.commit()
 
-    await gamification_service.complete_and_award_event(async_db, ev.id, admin)
+    await gamification_service.complete_and_award_event(
+        async_db, ev.id, admin, await seed_recap(async_db, admin)
+    )
 
     notif = (
         await async_db.execute(

@@ -5,7 +5,9 @@ all supported transactional email workflows.
 """
 
 import re
+from html import escape
 from typing import Any
+from urllib.parse import quote, urlencode
 
 
 def html_to_plain_text(html: str) -> str:
@@ -194,12 +196,12 @@ def render_email_template(
 
         subject = f"Thank you for volunteering at {event_name}"
         html = (
-            f"<p>Dear {name},</p>"
-            f"<p>Thank you for volunteering at {event_name} on {event_date}. Your time and effort made a real difference.</p>"
+            f"<p>Dear {escape(str(name))},</p>"
+            f"<p>Thank you for volunteering at {escape(str(event_name))} on {escape(str(event_date))}. Your time and effort made a real difference.</p>"
             f"<p><strong>Your contribution:</strong><br/>"
-            f"* Verified hours: {hours}<br/>"
-            f"* Points earned: {points}<br/>"
-            f"* Current rank: {rank}</p>"
+            f"* Verified hours: {escape(str(hours))}<br/>"
+            f"* Points earned: {escape(str(points))}<br/>"
+            f"* Current rank: {escape(str(rank))}</p>"
             f"<p><strong>A message from our team:</strong></p>"
             f"<p>Your kindness and dedication gave our students the confidence to dream bigger. Thank you for being such a valuable part of the Maatram family.</p>"
             f"<p>We look forward to seeing you at our next event.</p>"
@@ -219,6 +221,39 @@ def render_email_template(
             f"Warm regards,\n"
             f"Maatram Foundation"
         )
+
+        draft = payload.get("linkedin_draft")
+        image = payload.get("event_image_url")
+        if draft and image and str(image).startswith("https://res.cloudinary.com/"):
+            # LinkedIn owns the editor. Some clients strip the prefill query or skip
+            # previews, so both alternatives remain usable without opening the link.
+            composer = "https://www.linkedin.com/feed/?" + urlencode(
+                {"shareActive": "true", "text": draft}, quote_via=quote
+            )
+            safe_image = escape(str(image), quote=True)
+            safe_draft = escape(str(draft)).replace("\n", "<br/>")
+            html += (
+                '<hr style="border:0;border-top:1px solid #dedede;margin:28px 0"/>'
+                '<h2 style="font-size:20px">Your LinkedIn draft</h2>'
+                "<p>Sharing is optional. Edit your draft in LinkedIn and choose Post "
+                "only when you are ready.</p>"
+                f'<a href="{safe_image}"><img src="{safe_image}" width="520" '
+                'style="display:block;width:100%;max-width:520px;height:auto" '
+                f'alt="Event photo for {escape(str(event_name))}"/></a>'
+                f'<p style="line-height:1.6;overflow-wrap:anywhere">{safe_draft}</p>'
+                f'<p><a href="{escape(composer)}" style="display:inline-block;background:#0a66c2;'
+                'color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;'
+                'font-weight:bold">Share on LinkedIn</a></p>'
+                "<p>If LinkedIn opens a blank post, copy the draft above. "
+                f'<a href="{safe_image}">Open the event image</a> to save it and attach '
+                "it yourself if the preview is missing.</p>"
+            )
+            text += (
+                f"\n\nYour LinkedIn draft\n\n{draft}\n\nShare on LinkedIn: {composer}\n\n"
+                "Sharing is optional. Review and edit before choosing Post. If the draft "
+                "is blank, copy the text above. Save and attach the image if needed.\n"
+                f"Event image: {image}"
+            )
 
     elif template_name == "EVENT_REMINDER":
         start_time = payload.get("start_time", "soon")

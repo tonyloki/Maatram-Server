@@ -32,6 +32,7 @@ from src.services.event_service import event_service
 from src.services.gamification_service import gamification_service
 from src.services.registration_service import registration_service
 from src.workers.outbox_worker import outbox_worker
+from tests.completion_helpers import seed_recap
 
 
 async def _create_user_and_profile(
@@ -175,7 +176,9 @@ async def _run_real_event_completion(
         db.add(att)
 
     await db.commit()
-    await gamification_service.complete_and_award_event(db, ev.id, admin)
+    await gamification_service.complete_and_award_event(
+        db, ev.id, admin, await seed_recap(db, admin)
+    )
     return ev
 
 
@@ -259,7 +262,9 @@ async def test_e2e_bdg01_first_spark_and_bdg02_icebreaker_real_triggers(
     att_in_prog.status = "COMPLETED"
     await async_db.commit()
 
-    comp_res = await gamification_service.complete_and_award_event(async_db, ev.id, admin)
+    comp_res = await gamification_service.complete_and_award_event(
+        async_db, ev.id, admin, await seed_recap(async_db, admin)
+    )
     assert comp_res.achievements_awarded_count >= 1
     assert "BDG-02" in await _earned_codes(async_db, vp.id)
 

@@ -14,6 +14,7 @@ from src.models.applications import VolunteerApplication
 from src.models.communications import CommunicationJob
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
+from tests.completion_helpers import seed_recap
 
 
 @pytest.mark.asyncio
@@ -214,8 +215,11 @@ async def test_full_adult_volunteer_lifecycle_e2e(client: AsyncClient, async_db:
     assert Decimal(str(cout_records[0]["hours_credited"])) == Decimal("3.00")
 
     # 10. Admin completes event and triggers gamification point awarding
+    recap = await seed_recap(async_db, admin_user)
+    await async_db.commit()
     award_res = await client.post(
         f"/api/v1/gamification/events/{event_id}/complete-and-award",
+        json=recap.model_dump(mode="json"),
         headers=admin_headers,
     )
     assert award_res.status_code == 200, f"Event completion failed: {award_res.text}"

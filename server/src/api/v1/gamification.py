@@ -11,6 +11,7 @@ from src.models.users import User
 from src.schemas.gamification import (
     AchievementDefinitionResponse,
     EventCompletionPreviewResponse,
+    EventCompletionRequest,
     EventCompletionResponse,
     GamificationSummaryResponse,
     LeaderboardResponse,
@@ -72,12 +73,14 @@ async def get_event_completion_preview(
     dependencies=[Depends(verify_csrf)],
 )
 async def complete_and_award_event(
+    payload: EventCompletionRequest,
     event_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
 ) -> EventCompletionResponse:
     """Atomic event completion finalization with row lock, exactly-once ledger insertion, and outbox jobs."""
     return await gamification_service.complete_and_award_event(
+        payload=payload,
         db=db,
         event_id=event_id,
         current_user=current_user,

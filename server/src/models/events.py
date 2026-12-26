@@ -35,6 +35,10 @@ class Event(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     capacity_required: Mapped[int] = mapped_column(Integer, nullable=False)
     registration_deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="DRAFT", nullable=False)
+    completion_description: Mapped[str | None] = mapped_column(Text)
+    completion_image_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("media_assets.id", ondelete="RESTRICT"), index=True
+    )
     cover_media_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("media_assets.id", ondelete="SET NULL"),

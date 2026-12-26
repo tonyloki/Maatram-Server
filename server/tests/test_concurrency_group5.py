@@ -22,10 +22,12 @@ from src.models.communications import CommunicationJob
 from src.models.consent import ConsentRecord
 from src.models.events import Event, EventRegistration, RegistrationHistory
 from src.models.gamification import PointTransaction, VolunteerAchievement
+from src.models.media import MediaAsset
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
 from src.services.attendance_service import attendance_service
 from src.services.gamification_service import gamification_service
+from tests.completion_helpers import seed_recap
 
 LIVE_DB_URL = settings.DIRECT_URL or settings.DATABASE_URL
 
@@ -55,6 +57,7 @@ class Group5EntityTracker:
     """Track created entity IDs for reliable teardown in reverse FK order."""
 
     def __init__(self) -> None:
+        self.image_ids: list[uuid.UUID] = []
         self.user_ids: list[uuid.UUID] = []
         self.profile_ids: list[uuid.UUID] = []
         self.event_ids: list[uuid.UUID] = []
@@ -153,6 +156,11 @@ class Group5EntityTracker:
                 # 9. Delete Events
                 if self.event_ids:
                     await session.execute(delete(Event).where(Event.id.in_(self.event_ids)))
+
+                if self.image_ids:
+                    await session.execute(
+                        delete(MediaAsset).where(MediaAsset.id.in_(self.image_ids))
+                    )
 
                 # 10. Delete VolunteerProfiles
                 if self.profile_ids:
@@ -369,11 +377,17 @@ async def test_concurrent_event_completion_serializes_and_prevents_duplicate_awa
             await session.commit()
             tracker.attendance_ids.append(att.id)
 
+        async with session_factory() as session:
+            recap = await seed_recap(session, admin)
+            await session.commit()
+            tracker.image_ids.append(recap.event_image_id)
+
         # Two concurrent admin requests attempt to complete and award the event simultaneously
         async def completion_worker() -> str:
             async with session_factory() as session:
                 try:
                     resp = await gamification_service.complete_and_award_event(
+                        payload=recap,
                         db=session,
                         event_id=event.id,
                         current_user=admin,

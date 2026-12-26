@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.models.consent import ConsentRecord
+from src.models.events import Event
 from src.models.media import EventPhoto, EventPhotoTag, MediaAsset
 
 
@@ -48,6 +49,13 @@ class MediaRepository:
         return (
             await db.execute(stmt.execution_options(populate_existing=True))
         ).scalar_one_or_none()
+
+    async def is_completion_image(self, db: AsyncSession, asset_id: uuid.UUID) -> bool:
+        return bool(
+            await db.scalar(
+                select(select(Event.id).where(Event.completion_image_id == asset_id).exists())
+            )
+        )
 
     async def has_gallery_links(self, db: AsyncSession, asset_id: uuid.UUID) -> bool:
         return bool(

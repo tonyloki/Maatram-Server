@@ -289,6 +289,18 @@ Attendance is verified on-site during active events:
 
 Points, badges, and tiers are calculated deterministically by the backend.
 
+### Event recap and LinkedIn drafts
+
+Apply Alembic revision `f6a7b8c9d0e1` after `e5f6a7b8c9d0` before starting the new API. Earlier events keep their original descriptions. Deploy the updated web client with the API because completion now requires a JSON body.
+
+1. Ask the admin for a public event description of up to 900 characters and a JPG, PNG or WebP image. Confirm permission for public sharing before uploading.
+2. Request `POST /api/v1/media/signed-upload` with `asset_type` set to `EVENT_COVER` and the file format. Upload the file to the signed Cloudinary endpoint and register its returned metadata with `POST /api/v1/media/assets`.
+3. Submit `event_description` and `event_image_id` to `POST /api/v1/events/{id}/complete-and-award`. Use the registered asset UUID from the same admin account. The `/complete` alias and both gamification-prefixed routes require the same fields and return the award summary. The image upload is separate, so the dialog can reuse a registered image when retrying completion.
+4. FastAPI records the recap, awards points and queues one thank-you email per eligible attendee in a single transaction. Eligibility requires a selected registration for this event, completed attendance with positive duration, a linked user and affirmative thank-you email consent. The response reports queued messages. Delivery happens asynchronously.
+5. The private email includes first-person copy, the event image and a composer link. The volunteer controls whether to share. The separate consent for recognition by the Foundation continues to govern the organization draft. Do not name individual volunteers or include confidential information in the public recap.
+
+The LinkedIn composer may omit prefilled text or the image preview. Copy the draft and save the image from the email if needed. The portal never publishes to LinkedIn. Verify the live Cloudinary upload and email rendering in staging with an authorized account before rollout.
+
 ### Scoring Formula
 Upon event completion (`POST /api/v1/events/{id}/complete-and-award`):
 $$P = (E \times 10) + (H \times 2)$$

@@ -33,7 +33,8 @@ VALID_EVENT_TRANSITIONS: dict[str, set[str]] = {
     "DRAFT": {"PUBLISHED"},
     "PUBLISHED": {"REGISTRATION_CLOSED", "ONGOING", "CANCELLED"},
     "REGISTRATION_CLOSED": {"ONGOING", "CANCELLED"},
-    "ONGOING": {"COMPLETED", "CANCELLED"},
+    # Completion must go through the atomic recap, awards and email workflow.
+    "ONGOING": {"CANCELLED"},
     "COMPLETED": set(),
     "CANCELLED": set(),
 }
@@ -541,14 +542,6 @@ class EventService:
             new_status="CANCELLED",
             current_user=current_user,
             reason=reason,
-        )
-
-    async def complete_event(
-        self, db: AsyncSession, event_id: uuid.UUID, current_user: User
-    ) -> EventResponse:
-        """Transition event from ONGOING to COMPLETED."""
-        return await self.transition_status(
-            db=db, event_id=event_id, new_status="COMPLETED", current_user=current_user
         )
 
     async def duplicate_event(

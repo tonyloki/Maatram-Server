@@ -1,5 +1,6 @@
 "use client";
 
+import { CompletionDialog } from "./completion-dialog";
 import { usePageLoad } from "@/lib/use-page-load";
 import Image from "next/image";
 import React, { useState, useCallback, use } from "react";
@@ -240,24 +241,7 @@ export default function AdminEventDetailPage({ params }: PageProps) {
     }
   };
 
-  // Finalize & Award Gamification
-  const handleCompleteAndAward = async () => {
-    try {
-      setActionLoading(true);
-      setActionError(null);
-      const res = await apiClient.post<EventCompletionResponse>(
-        `/events/${id}/complete-and-award`
-      );
-      setCompletionSuccess(res.data);
-      setCompleteModalOpen(false);
-      await fetchEventData();
-    } catch (err: unknown) {
-      const e = err as { message?: string };
-      setActionError(e.message || "Failed to complete event.");
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const canComplete = event && ["PUBLISHED", "REGISTRATION_CLOSED", "ONGOING"].includes(event.status);
 
   if (loading) {
     return (
@@ -359,7 +343,7 @@ export default function AdminEventDetailPage({ params }: PageProps) {
           </div>
 
           {/* Top Right Action: Complete Event */}
-          {event.status !== "COMPLETED" && (
+          {canComplete && (
             <div className="flex items-center gap-2 self-start lg:self-auto">
               <button
                 type="button"
@@ -398,6 +382,7 @@ export default function AdminEventDetailPage({ params }: PageProps) {
             <div>
               {completionSuccess.total_volunteers_awarded ?? completionSuccess.volunteers_awarded ?? 0} volunteers received exact points (
               {completionSuccess.total_points_awarded} total pts) credited to the immutable ledger.
+              {" "}{completionSuccess.outbox_jobs_created} thank-you emails with LinkedIn drafts queued.
             </div>
           </div>
         </div>
@@ -899,7 +884,7 @@ export default function AdminEventDetailPage({ params }: PageProps) {
                 </code>
               </p>
             </div>
-            {event.status !== "COMPLETED" && (
+            {canComplete && (
               <button
                 type="button"
                 disabled={actionLoading}
@@ -1104,37 +1089,20 @@ export default function AdminEventDetailPage({ params }: PageProps) {
         </div>
       )}
 
-      {/* MODAL: COMPLETE EVENT CONFIRMATION */}
-      {completeModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-stone-200">
-            <h3 className="text-lg font-bold text-charcoal-900 mb-2">Finalize & Complete Event</h3>
-            <p className="text-xs text-charcoal-600 mb-4">
-              This action will mark the event as <strong>COMPLETED</strong> and permanently credit{" "}
-              <strong>{completionPreview?.total_points_to_award || 0} gamification points</strong> to the
-              immutable points ledger.
-            </p>
-
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={() => setCompleteModalOpen(false)}
-                className="px-4 py-2 border border-stone-300 text-charcoal-700 rounded-lg text-xs font-semibold hover:bg-stone-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={handleCompleteAndAward}
-                className="px-5 py-2 bg-[#F5B817] hover:bg-[#E5A800] text-[#1F2421] font-bold rounded-lg text-xs transition"
-              >
-                {actionLoading ? "Finalizing..." : "Confirm & Award Points"}
-              </button>
-            </div>
-          </div>
-        </div>
+      {completeModalOpen && canComplete && (
+        <CompletionDialog
+          key={id}
+          eventId={id}
+          title={event.title}
+          preview={completionPreview}
+          onClose={() => setCompleteModalOpen(false)}
+          onCompleted={(result) => {
+            setCompletionSuccess(result);
+            setCompleteModalOpen(false);
+            setActionError(null);
+            void fetchEventData();
+          }}
+        />
       )}
     </div>
   );

@@ -1,8 +1,11 @@
 """Comprehensive test suite for Atomic Event Completion & Gamification Finalization (Phase 9)."""
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import AsyncClient
@@ -10,13 +13,19 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.security import get_password_hash
+from src.integrations.email_templates import render_email_template
+from src.integrations.resend_client import ResendClient
 from src.models.attendance import AttendanceRecord
 from src.models.communications import CommunicationJob
 from src.models.consent import ConsentRecord
 from src.models.events import Event, EventRegistration
 from src.models.gamification import PointTransaction
+from src.models.media import MediaAsset
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
+from src.schemas.gamification import EventCompletionRequest
+from src.workers.outbox_worker import OutboxWorker
+from tests.completion_helpers import seed_recap
 
 
 async def create_user(
@@ -209,9 +218,52 @@ async def test_atomic_event_completion_and_point_allocation(
 
     await async_db.commit()
 
-    # Finalize completion: POST /api/v1/events/{id}/complete-and-award
+    # The event must stay open if the recap is invalid or the upload belongs to someone else.
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    endpoint = f"/api/v1/events/{event.id}/complete-and-award"
+    foreign = await seed_recap(async_db, u1)
+    await async_db.commit()
+    assert (await client.post(endpoint, headers=headers)).status_code == 422
+    for bad in ("   ", "X" * 901):
+        body = {**foreign.model_dump(mode="json"), "event_description": bad}
+        assert (await client.post(endpoint, headers=headers, json=body)).status_code == 422
+    response = await client.post(endpoint, headers=headers, json=foreign.model_dump(mode="json"))
+    assert response.status_code == 404
+    await async_db.refresh(event)
+    assert event.status == "ONGOING"
+    assert event.completion_image_id is None
+
+    # Exercise the same signed upload and asset registration as the web client.
+    # Only the external Cloudinary upload is simulated.
+    signed = await client.post(
+        "/api/v1/media/signed-upload",
+        headers=headers,
+        json={"asset_type": "EVENT_COVER", "file_format": "jpg"},
+    )
+    assert signed.status_code == 200
+    params = signed.json()
+    assert {"cloudName", "uploadUrl", "apiKey", "signature"} <= params.keys()
+    public_id = f"{params['folder']}/{uuid.uuid4().hex}"
+    image_url = f"https://res.cloudinary.com/{params['cloudName']}/image/upload/v1/{public_id}.jpg"
+    registered = await client.post(
+        "/api/v1/media/assets",
+        headers=headers,
+        json={
+            "public_id": public_id,
+            "secure_url": image_url,
+            "bytes": 1024,
+            "format": "jpg",
+            "asset_type": "EVENT_COVER",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    recap = EventCompletionRequest(
+        event_description="Students practiced interviews & shared feedback in pairs.",
+        event_image_id=uuid.UUID(registered.json()["id"]),
+    )
     res = await client.post(
         f"/api/v1/events/{event.id}/complete-and-award",
+        json=recap.model_dump(mode="json"),
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert res.status_code == 200, res.text
@@ -249,6 +301,44 @@ async def test_atomic_event_completion_and_point_allocation(
     assert job.recipient == u1.email
     assert job.status == "PENDING"
     assert job.template_name == "EVENT_THANK_YOU"
+    await async_db.refresh(event)
+    assert event.description == "Leadership skills training."
+    assert event.completion_description == recap.event_description
+    assert event.completion_image_id == recap.event_image_id
+    image = await async_db.get(MediaAsset, recap.event_image_id)
+    assert image is not None
+    draft = job.payload["linkedin_draft"]
+    assert recap.event_description in draft and image.secure_url in draft
+    assert "I volunteered for 2 hours" in draft and event.title in draft
+    assert u1.email not in draft and "rank" not in draft.lower()
+    subject, html, text = render_email_template(job.template_name, job.payload)
+    assert event.title in subject
+    assert html.index("Warm regards") < html.index("Your LinkedIn draft")
+    assert f'src="{image.secure_url}"' in html
+    assert draft in text and "Share on LinkedIn" in text
+    match = re.search(r'href="(https://www.linkedin.com/[^"]+)"', html)
+    assert match
+    link = urlsplit(unescape(match.group(1)))
+    assert link.path == "/feed/"
+    assert parse_qs(link.query) == {"shareActive": ["true"], "text": [draft]}
+    assert "interviews &amp; shared feedback" in html
+    jobs = (
+        await async_db.scalars(
+            select(CommunicationJob).where(CommunicationJob.template_name == "EVENT_THANK_YOU")
+        )
+    ).all()
+    assert [item.recipient for item in jobs] == [u1.email]
+
+    provider = ResendClient(is_mock=True)
+    worker = OutboxWorker(email_client=provider)
+    claimed = await worker.claim_batch(async_db)
+    await async_db.commit()
+    thank_you = next(row for row in claimed if row.id == job.id)
+    assert await worker.process_job(async_db, thank_you)
+    assert len(provider.sent_emails) == 1
+    assert provider.sent_emails[0]["to"] == u1.email
+    assert provider.sent_emails[0]["html"] == html
+    assert provider.sent_emails[0]["text"] == text
 
 
 @pytest.mark.asyncio
@@ -290,9 +380,35 @@ async def test_event_completion_idempotency_blocks_duplicate_awards(
     async_db.add(att)
     await async_db.commit()
 
+    # A second verified attendee opted out, and a third did not attend.
+    _, opted_out = await create_user(async_db, thank_you_emails=False)
+    _, absent = await create_user(async_db)
+    second = EventRegistration(
+        event_id=event.id, volunteer_profile_id=opted_out.id, status="SELECTED"
+    )
+    async_db.add_all(
+        [
+            second,
+            EventRegistration(event_id=event.id, volunteer_profile_id=absent.id, status="SELECTED"),
+        ]
+    )
+    await async_db.flush()
+    async_db.add(
+        AttendanceRecord(
+            event_registration_id=second.id,
+            check_in_time=now - timedelta(minutes=60),
+            check_out_time=now,
+            duration_minutes=60,
+            status="COMPLETED",
+        )
+    )
+
     # 1. First completion succeeds
+    recap = await seed_recap(async_db, admin_user)
+    await async_db.commit()
     res1 = await client.post(
         f"/api/v1/events/{event.id}/complete-and-award",
+        json=recap.model_dump(mode="json"),
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert res1.status_code == 200
@@ -300,15 +416,26 @@ async def test_event_completion_idempotency_blocks_duplicate_awards(
     # 2. Second completion call must be rejected
     res2 = await client.post(
         f"/api/v1/events/{event.id}/complete-and-award",
+        json=recap.model_dump(mode="json"),
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert res2.status_code == 400
     assert "POINTS_ALREADY_AWARDED" in res2.text
 
-    # Assert exactly 1 point transaction exists in database
+    jobs = (
+        await async_db.scalars(
+            select(CommunicationJob).where(CommunicationJob.template_name == "EVENT_THANK_YOU")
+        )
+    ).all()
+    assert len(jobs) == 1
+    assert jobs[0].idempotency_key == f"thank_you_{event.id}_{vol.id}"
+    assert "1 hour at" in jobs[0].payload["linkedin_draft"]
+
+    # One transaction per actual attendee, including the email opt-out.
     tx_stmt = select(PointTransaction).where(PointTransaction.event_id == event.id)
     tx_rows = list((await async_db.execute(tx_stmt)).scalars().all())
-    assert len(tx_rows) == 1
+    assert len(tx_rows) == 2
+    assert {tx.volunteer_profile_id for tx in tx_rows} == {vol.id, opted_out.id}
 
 
 @pytest.mark.asyncio
@@ -355,8 +482,11 @@ async def test_compensating_transaction_on_post_completion_correction(
     await async_db.commit()
 
     # Complete and award
+    recap = await seed_recap(async_db, admin_user)
+    await async_db.commit()
     res_comp = await client.post(
         f"/api/v1/events/{event.id}/complete-and-award",
+        json=recap.model_dump(mode="json"),
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert res_comp.status_code == 200
@@ -402,3 +532,22 @@ async def test_compensating_transaction_on_post_completion_correction(
     )
     net_pts = (await async_db.execute(net_stmt)).scalar_one()
     assert net_pts == Decimal("13.00")
+
+
+def test_legacy_thank_you_and_draft_escaping() -> None:
+    original = {"name": "<b>Guest</b>", "event_name": "Mentoring & Guidance"}
+    _, html, text = render_email_template("EVENT_THANK_YOU", original)
+    assert "Share on LinkedIn" not in html + text
+    assert "&lt;b&gt;Guest&lt;/b&gt;" in html
+    draft = "Team #1 + #2 & <script>impact</script>\nThank you!"
+    _, html, text = render_email_template(
+        "EVENT_THANK_YOU",
+        {
+            **original,
+            "linkedin_draft": draft,
+            "event_image_url": "https://res.cloudinary.com/demo/image/upload/photo.jpg",
+        },
+    )
+    assert "<script>" not in html
+    assert "&lt;script&gt;impact&lt;/script&gt;" in html
+    assert draft in text

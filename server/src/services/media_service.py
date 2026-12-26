@@ -126,6 +126,8 @@ class MediaService:
 
         if asset.delete_requested_at is not None:
             raise ConflictException("Asset deletion is pending.")
+        if await self.repo.is_completion_image(db, asset.id):
+            raise ConflictException("This image is used in event completion emails.")
         if await self.repo.has_gallery_links(db, asset.id):
             raise ConflictException("Remove the gallery link before deleting this asset.")
 

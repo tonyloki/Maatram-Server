@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.security import get_password_hash
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
+from tests.completion_helpers import seed_recap
 
 
 async def create_user(
@@ -336,8 +337,11 @@ async def test_invalid_state_transition_rejected(
     event_id = res.json()["id"]
 
     # DRAFT -> COMPLETED is forbidden
+    recap = await seed_recap(async_db, admin)
+    await async_db.commit()
     comp_res = await client.post(
         f"/api/v1/events/{event_id}/complete",
+        json=recap.model_dump(mode="json"),
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert comp_res.status_code == 400
@@ -560,11 +564,23 @@ async def test_completed_event_rejects_new_registrations(
     await event_service.transition_status(
         db=async_db, event_id=uuid.UUID(event_id), new_status="ONGOING", current_user=admin
     )
+    # A direct state change would skip the recap, ledger and thank-you emails.
+    from src.core.exceptions import DomainException
+
+    with pytest.raises(DomainException, match="Invalid state transition"):
+        await event_service.transition_status(
+            db=async_db, event_id=uuid.UUID(event_id), new_status="COMPLETED", current_user=admin
+        )
+
     # Transition ONGOING -> COMPLETED
-    await client.post(
+    recap = await seed_recap(async_db, admin)
+    await async_db.commit()
+    completed = await client.post(
         f"/api/v1/events/{event_id}/complete",
+        json=recap.model_dump(mode="json"),
         headers={"Authorization": f"Bearer {admin_token}"},
     )
+    assert completed.status_code == 200, completed.text
 
     # Volunteer tries to register
     volunteer = await create_user(async_db, role="VOLUNTEER", status="APPROVED")

@@ -1,5 +1,6 @@
 """Gamification Engine, Decimal Points & Leaderboards domain service."""
 
+import re
 import uuid
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -13,6 +14,7 @@ from sqlalchemy.orm import selectinload
 from src.core.cache import cache
 from src.core.config import settings
 from src.core.exceptions import DomainException, ForbiddenException, NotFoundException
+from src.integrations.cloudinary_client import cloudinary_client
 from src.models.admin import AuditLog
 from src.models.attendance import AttendanceRecord
 from src.models.communications import CommunicationJob
@@ -22,6 +24,7 @@ from src.models.users import User
 from src.models.volunteers import VolunteerProfile
 from src.repositories.event_repo import event_repository
 from src.repositories.gamification_repo import gamification_repository
+from src.repositories.media_repo import media_repository
 from src.schemas.gamification import (
     AchievementDefinitionResponse,
     AdminAchievementCatalogueItem,
@@ -31,6 +34,7 @@ from src.schemas.gamification import (
     AdminBadgeAwardsListResponse,
     AttendeeCompletionPreview,
     EventCompletionPreviewResponse,
+    EventCompletionRequest,
     EventCompletionResponse,
     GamificationSummaryResponse,
     LeaderboardItemResponse,
@@ -198,7 +202,7 @@ class GamificationService:
                 total_points += tot_pts
 
                 # Check thank-you email consent
-                if vp and vp.consent_record and vp.consent_record.thank_you_emails:
+                if dur > 0 and vp and vp.user and vp.consent_record and vp.consent_record.thank_you_emails:
                     thank_you_count += 1
 
                 attendee_previews.append(
@@ -246,8 +250,41 @@ class GamificationService:
             warnings=all_warnings,
         )
 
+    async def _completion_image(self, db: AsyncSession, asset_id: uuid.UUID, actor: User) -> str:
+        asset = await media_repository.lock_asset(db, asset_id)
+        if not asset or asset.uploaded_by_user_id != actor.id:
+            raise NotFoundException("Upload an event image with your administrator account.")
+        if asset.delete_requested_at is not None or asset.asset_type != "EVENT_COVER":
+            raise DomainException(
+                "Choose a new event image.", status_code=400, code="INVALID_EVENT_IMAGE"
+            )
+        cloudinary_client.validate_byte_size(asset.byte_size)
+        prefix = f"https://res.cloudinary.com/{cloudinary_client.cloud_name}/image/upload/"
+        folder = f"maatram/event_covers/{actor.id}/"
+        if (
+            asset.format not in {"jpg", "jpeg", "png", "webp"}
+            or not re.fullmatch(re.escape(folder) + r"[A-Za-z0-9_-]+", asset.public_id)
+            or not re.fullmatch(
+                re.escape(prefix)
+                + r"(?:v[0-9]+/)?"
+                + re.escape(f"{asset.public_id}.{asset.format}"),
+                asset.secure_url,
+            )
+            or await media_repository.has_gallery_links(db, asset.id)
+        ):
+            raise DomainException(
+                "Upload a shareable JPG, PNG or WebP event image.",
+                status_code=400,
+                code="INVALID_EVENT_IMAGE",
+            )
+        return asset.secure_url
+
     async def complete_and_award_event(
-        self, db: AsyncSession, event_id: uuid.UUID, current_user: User
+        self,
+        db: AsyncSession,
+        event_id: uuid.UUID,
+        current_user: User,
+        payload: EventCompletionRequest,
     ) -> EventCompletionResponse:
         """Atomic event completion finalization with row lock, exactly-once ledger insertion, and outbox jobs."""
         if current_user.role not in ("ADMIN", "SUPER_ADMIN"):
@@ -263,24 +300,26 @@ class GamificationService:
 
         # Idempotency / Exactly-Once check: verify no point_transactions already exist
         already_awarded = await gamification_repository.has_awarded_event_points(db, event_id)
-        if already_awarded:
+        if already_awarded or event.completion_image_id is not None:
             raise DomainException(
                 "Gamification points have already been awarded for this event.",
                 status_code=400,
                 code="POINTS_ALREADY_AWARDED",
             )
 
-        if event.status == "COMPLETED":
-            # If status is COMPLETED but no points awarded (e.g. edge case), proceed to award
-            pass
-        elif event.status in ("ONGOING", "REGISTRATION_CLOSED", "PUBLISHED"):
-            event.status = "COMPLETED"
-        else:
+        # Legacy completed records may have no awards or recap.
+        previous_status = event.status
+        if event.status not in ("COMPLETED", "ONGOING", "REGISTRATION_CLOSED", "PUBLISHED"):
             raise DomainException(
                 f"Cannot complete event in '{event.status}' status.",
                 status_code=400,
                 code="INVALID_STATE_TRANSITION",
             )
+
+        image_url = await self._completion_image(db, payload.event_image_id, current_user)
+        event.completion_description = payload.event_description
+        event.completion_image_id = payload.event_image_id
+        event.status = "COMPLETED"
 
         # Ensure default achievement definitions exist
         await gamification_repository.seed_default_achievements_if_empty(db)
@@ -292,6 +331,7 @@ class GamificationService:
         if ref_dt.tzinfo is None:
             ref_dt = ref_dt.replace(tzinfo=UTC)
         cycle_year = ref_dt.astimezone(event_tz).year
+        event_date_str = ref_dt.astimezone(event_tz).strftime("%d %B %Y")
 
         # Fetch selected registrations
         reg_stmt = (
@@ -417,10 +457,16 @@ class GamificationService:
                 rank_val = rank_map.get(vp.id)
                 rank_str = f"#{rank_val}" if rank_val else "—"
 
-                event_date_str = (
-                    event.start_time.strftime("%d %B %Y")
-                    if event.start_time
-                    else "the scheduled date"
+                # Private, first-person copy for the recipient. Never name other attendees,
+                # include a rank, or send the draft to a social network from the server.
+                duration = format(hrs.normalize(), "f")
+                unit = "hour" if hrs == 1 else "hours"
+                draft = (
+                    f"On {event_date_str}, I volunteered for {duration} {unit} at "
+                    f"{event.title} with Maatram Foundation.\n\n"
+                    f"{payload.event_description}\n\n"
+                    "Thank you to everyone who made this possible!\n\n"
+                    f"#MaatramFoundation #Volunteering\n{image_url}"
                 )
 
                 job = CommunicationJob(
@@ -441,6 +487,8 @@ class GamificationService:
                         "points": str(tot_pts),
                         "rank": rank_str,
                         "current_rank": rank_str,
+                        "linkedin_draft": draft,
+                        "event_image_url": image_url,
                     },
                     idempotency_key=idempotency_key,
                     status="PENDING",
@@ -454,8 +502,12 @@ class GamificationService:
             action="EVENT_COMPLETED_AND_AWARDED",
             resource_type="EVENT",
             resource_id=str(event.id),
+            old_state={"status": previous_status},
+            reason="Administrator finalized attendance and confirmed the public event recap.",
             new_state={
                 "status": "COMPLETED",
+                "event_description": payload.event_description,
+                "event_image_id": str(payload.event_image_id),
                 "volunteers_awarded": total_awarded,
                 "total_points": str(total_points),
                 "total_hours": str(total_hours),
@@ -466,6 +518,7 @@ class GamificationService:
         # Single atomic database commit
         await db.commit()
 
+        await cache.invalidate_prefix("events:")
         # Invalidate cached leaderboard rankings upon point awards
         await cache.invalidate_prefix("leaderboard:")
 

@@ -10,6 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.schemas.common import BaseSchema
 
 
+class EventCompletionRequest(BaseSchema):
+    """Public recap and the admin's registered, shareable event photograph."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    event_description: str = Field(min_length=1, max_length=900, pattern=r"^[^\x00]+$")
+    event_image_id: uuid.UUID
+
+
 class AttendeeCompletionPreview(BaseSchema):
     """Preview metrics for a single event attendee prior to finalization."""
 

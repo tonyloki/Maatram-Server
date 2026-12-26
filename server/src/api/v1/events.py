@@ -212,22 +212,6 @@ async def cancel_event(
 
 
 @router.post(
-    "/{event_id}/complete",
-    response_model=EventResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Complete event (Admin only)",
-    dependencies=[Depends(verify_csrf)],
-)
-async def complete_event(
-    event_id: uuid.UUID,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_role("ADMIN", "SUPER_ADMIN"))],
-) -> EventResponse:
-    """Transition event status from ONGOING to COMPLETED."""
-    return await event_service.complete_event(db=db, event_id=event_id, current_user=current_user)
-
-
-@router.post(
     "/{event_id}/duplicate",
     response_model=EventResponse,
     status_code=status.HTTP_201_CREATED,

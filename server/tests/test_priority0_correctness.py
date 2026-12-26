@@ -21,6 +21,7 @@ from src.models.users import User
 from src.models.volunteers import AlumniProfile, StudentProfile, VolunteerProfile
 from src.services.achievement_engine import achievement_engine
 from src.services.report_service import report_service
+from tests.completion_helpers import seed_recap
 
 
 async def _login_headers(client: AsyncClient, email: str, password: str) -> dict[str, str]:
@@ -119,8 +120,11 @@ async def test_bug01_incomplete_attendance_correction_and_repeated_adjustments(
     headers = await _login_headers(client, "p0_admin1@example.com", "AdminPass123!")
 
     # 1. Admin completes event -> volunteer becomes INCOMPLETE with 0 points
+    recap = await seed_recap(async_db, admin)
+    await async_db.commit()
     resp_complete = await client.post(
         f"/api/v1/gamification/events/{ev_id}/complete-and-award",
+        json=recap.model_dump(mode="json"),
         headers=headers,
     )
     assert resp_complete.status_code == 200, resp_complete.text
