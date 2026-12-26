@@ -1,5 +1,6 @@
 "use client";
 
+import { eventCategoryOptions } from "@/lib/event-presentation";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -106,9 +107,7 @@ export default function EventsCataloguePage() {
 
   const categories = [
     { label: "All Categories", value: "ALL" },
-    { label: "School Visit", value: "SCHOOL_VISIT" },
-    { label: "Mock Interview", value: "MOCK_INTERVIEW" },
-    { label: "BGV Support", value: "BGV_SUPPORT" },
+    ...eventCategoryOptions,
   ];
 
   const modes = [

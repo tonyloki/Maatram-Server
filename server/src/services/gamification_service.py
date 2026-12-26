@@ -285,7 +285,13 @@ class GamificationService:
         # Ensure default achievement definitions exist
         await gamification_repository.seed_default_achievements_if_empty(db)
 
-        cycle_year = event.start_time.year
+        from src.services.achievement_engine import _get_tz
+
+        event_tz = _get_tz(event.timezone or "Asia/Kolkata")
+        ref_dt = event.start_time
+        if ref_dt.tzinfo is None:
+            ref_dt = ref_dt.replace(tzinfo=UTC)
+        cycle_year = ref_dt.astimezone(event_tz).year
 
         # Fetch selected registrations
         reg_stmt = (
@@ -382,15 +388,10 @@ class GamificationService:
         badge_defs = (
             await achievement_engine.ensure_official_catalogue(db) if awarded_volunteers else []
         )
-        for reg, _tot_pts, _hrs in awarded_volunteers:
-            earned_now = await achievement_engine.evaluate_volunteer(
-                db,
-                reg.volunteer_profile_id,
-                include_leaderboard_rank=False,
-                trigger_source="EVENT_COMPLETION",
-                definitions=badge_defs,
-            )
-            achievements_count += earned_now
+        achievements_count = await achievement_engine.evaluate_volunteers(
+            db, [reg.volunteer_profile_id for reg, _, _ in awarded_volunteers],
+            trigger_source="EVENT_COMPLETION", definitions=badge_defs,
+        )
 
         # Batch-compute updated ranks in 1 SQL window query for thank-you emails
         rank_map: dict[uuid.UUID, int] = {}
@@ -402,22 +403,9 @@ class GamificationService:
             for reg, _tot_pts, _hrs in awarded_volunteers
         )
         if needs_rank:
-            totals_subq = (
-                select(
-                    PointTransaction.volunteer_profile_id.label("vp_id"),
-                    func.sum(PointTransaction.total_points).label("pts"),
-                )
-                .where(PointTransaction.cycle_year == cycle_year)
-                .group_by(PointTransaction.volunteer_profile_id)
-                .having(func.sum(PointTransaction.total_points) > Decimal("0.00"))
-                .subquery()
+            rank_map = await gamification_repository.get_public_ranks(
+                db, [reg.volunteer_profile_id for reg, _, _ in awarded_volunteers], cycle_year
             )
-            ranked_stmt = select(
-                totals_subq.c.vp_id,
-                func.rank().over(order_by=totals_subq.c.pts.desc()).label("rnk"),
-            )
-            for vp_id_row, rnk_val in (await db.execute(ranked_stmt)).all():
-                rank_map[vp_id_row] = int(rnk_val)
 
         # 2. Enqueue thank-you email outbox jobs with updated hours, points, and accurate ranks
         for reg, tot_pts, hrs in awarded_volunteers:
@@ -581,12 +569,7 @@ class GamificationService:
         """Fetch multi-tier leaderboard rankings with affirmative privacy consent masking for volunteers, and full unmasked identity for administrators."""
         year = cycle_year or datetime.now(UTC).year
         is_admin = current_user is not None and current_user.role in ("ADMIN", "SUPER_ADMIN")
-        audience = "admin" if is_admin else "volunteer"
-        cache_key = f"leaderboard:{category or 'ALL'}:{year}:{page}:{page_size}:{audience}"
-        cached_result = await cache.get(cache_key)
-        if cached_result is not None:
-            return cached_result  # type: ignore[no-any-return]
-
+        # Read visibility on every request, including after consent changes in another process.
         skip = (page - 1) * page_size
 
         rankings, total = await gamification_repository.get_leaderboard_rankings(
@@ -625,7 +608,6 @@ class GamificationService:
             page_size=page_size,
             total_pages=total_pages,
         )
-        await cache.set(cache_key, response, ttl_seconds=60.0)
         return response
 
     async def get_summary_by_profile_id(
@@ -633,22 +615,14 @@ class GamificationService:
     ) -> GamificationSummaryResponse:
         """Retrieve gamification overview directly by volunteer profile ID."""
         year = cycle_year or datetime.now(UTC).year
-        pts, hrs, evs, badges = await gamification_repository.get_volunteer_summary(
+        pts, hrs, evs, badges, unlocked, available = await gamification_repository.get_volunteer_summary(
             db=db, volunteer_profile_id=volunteer_profile_id, cycle_year=year
         )
 
-        # Determine volunteer rank on overall leaderboard via SQL COUNT subquery
-        ahead_subq = (
-            select(PointTransaction.volunteer_profile_id)
-            .where(PointTransaction.cycle_year == year)
-            .group_by(PointTransaction.volunteer_profile_id)
-            .having(func.sum(PointTransaction.total_points) > pts)
-            .subquery()
+        current_rank = (
+            await gamification_repository.get_public_rank(db, volunteer_profile_id, year)
+            if pts > 0 else None
         )
-        ahead_count = int(
-            (await db.execute(select(func.count()).select_from(ahead_subq))).scalar_one() or 0
-        )
-        current_rank = ahead_count + 1 if pts > Decimal("0.00") else None
 
         return GamificationSummaryResponse(
             volunteer_profile_id=volunteer_profile_id,
@@ -656,6 +630,8 @@ class GamificationService:
             total_hours=hrs,
             completed_events_count=evs,
             badges_earned_count=badges,
+            active_badges_unlocked=unlocked,
+            active_badges_total=available,
             rank=current_rank,
             cycle_year=year,
         )
@@ -664,14 +640,13 @@ class GamificationService:
         self, db: AsyncSession, current_user: User, cycle_year: int | None = None
     ) -> GamificationSummaryResponse:
         """Retrieve authenticated volunteer's gamification overview."""
-        vp_stmt = select(VolunteerProfile).where(VolunteerProfile.user_id == current_user.id)
-        vp_res = await db.execute(vp_stmt)
-        profile = vp_res.scalar_one_or_none()
-
-        if not profile:
+        profile_id = await db.scalar(
+            select(VolunteerProfile.id).where(VolunteerProfile.user_id == current_user.id)
+        )
+        if not profile_id:
             raise NotFoundException("Volunteer profile not found.")
 
-        return await self.get_summary_by_profile_id(db, profile.id, cycle_year=cycle_year)
+        return await self.get_summary_by_profile_id(db, profile_id, cycle_year=cycle_year)
 
     async def get_my_ledger(
         self,

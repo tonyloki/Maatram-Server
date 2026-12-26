@@ -1,6 +1,5 @@
 """Comprehensive test suite for Gmail SMTP Provider Migration, Factory Selection, and Outbox Integration."""
 
-import email.message
 import smtplib
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -11,19 +10,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.config import Settings, settings
+from src.core.config import settings
 from src.integrations import (
     EmailResponse,
     GmailSMTPClient,
     ResendClient,
     get_email_client,
-    gmail_smtp_client,
-    resend_client,
 )
 from src.integrations.email_templates import html_to_plain_text, render_email_template
 from src.models.communications import CommunicationJob, CommunicationLog
 from src.workers.outbox_worker import OutboxWorker
-
 
 # ==============================================================================
 # 1. Configuration & Factory Selection Tests

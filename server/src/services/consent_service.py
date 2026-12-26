@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.cache import cache
 from src.core.exceptions import NotFoundException
 from src.models.consent import ConsentHistory, ConsentRecord
 from src.repositories.consent_repo import consent_repository
@@ -73,6 +74,8 @@ class ConsentService:
             record.updated_at = datetime.now(UTC)
             await db.commit()
             await db.refresh(record)
+            # Ensure privacy/visibility changes take effect immediately on cached leaderboards
+            await cache.invalidate_prefix("leaderboard:")
 
         return record
 

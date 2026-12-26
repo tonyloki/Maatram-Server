@@ -10,6 +10,7 @@ class AttendanceModel {
   final DateTime checkInTime;
   final DateTime? checkOutTime;
   final double hoursCredited;
+  final double? pointsEarned;
   final String status;
 
   const AttendanceModel({
@@ -19,6 +20,7 @@ class AttendanceModel {
     required this.checkInTime,
     this.checkOutTime,
     this.hoursCredited = 0.0,
+    this.pointsEarned,
     required this.status,
   });
 
@@ -38,6 +40,7 @@ class AttendanceModel {
               ? (json['hours_credited'] as num).toDouble()
               : double.tryParse(json['hours_credited'].toString()) ?? 0.0)
           : 0.0,
+      pointsEarned: double.tryParse(json['points_earned']?.toString() ?? ''),
       status: json['status'] as String? ?? 'VERIFIED',
     );
   }

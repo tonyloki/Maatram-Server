@@ -19,7 +19,9 @@ from src.core.exceptions import (
     validation_exception_handler,
 )
 from src.core.logging import logger
+from src.core.rate_limiter import pg_rate_limiter
 from src.core.timing_middleware import RequestTimingMiddleware
+from src.services.media_service import media_service
 from src.workers.badge_scheduler import badge_scheduler
 from src.workers.outbox_worker import outbox_worker
 from src.workers.report_export_worker import report_export_worker
@@ -39,8 +41,8 @@ async def _run_outbox_worker_loop() -> None:
         await asyncio.sleep(3)
 
 
-async def _run_badge_scheduler_loop() -> None:
-    """Background scheduler for finalized monthly (BDG-11) and quarterly (BDG-10) badges."""
+async def _run_periodic_maintenance() -> None:
+    """Run badge evaluation, media recovery and rate limit cleanup every five minutes."""
     while True:
         try:
             async with AsyncSessionLocal() as db:
@@ -49,6 +51,17 @@ async def _run_badge_scheduler_loop() -> None:
             break
         except Exception as e:
             logger.warning(f"Background badge scheduler notice: {e}")
+        try:
+            async with AsyncSessionLocal() as db:
+                await media_service.recover_deletions(db)
+        except Exception:
+            logger.exception("Interrupted media deletion recovery failed")
+        if settings.USE_DB_RATE_LIMITER:
+            try:
+                async with AsyncSessionLocal.begin() as db:
+                    await pg_rate_limiter.purge_expired(db)
+            except Exception:
+                logger.exception("Expired rate limit cleanup failed")
         await asyncio.sleep(300)
 
 
@@ -75,7 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     logger.info(f"Starting {settings.PROJECT_NAME} [Environment: {settings.ENVIRONMENT}]")
     logger.info(f"API documentation accessible at /docs (OpenAPI prefix: {settings.API_V1_STR})")
     worker_task = asyncio.create_task(_run_outbox_worker_loop())
-    scheduler_task = asyncio.create_task(_run_badge_scheduler_loop())
+    scheduler_task = asyncio.create_task(_run_periodic_maintenance())
     export_worker_task = asyncio.create_task(_run_report_export_worker_loop())
     try:
         yield
@@ -140,3 +153,8 @@ async def root() -> dict[str, Any]:
         "docs_url": "/docs",
         "health_check": f"{settings.API_V1_STR}/health",
     }
+
+
+# Resolve included routes and validate the API contract once when constructing the
+# application. Otherwise the first requests compile dependencies on the event loop.
+app.openapi()

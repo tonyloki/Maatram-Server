@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, use } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback, use } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { format } from "date-fns";
@@ -85,9 +86,7 @@ function EventDetailContent({ eventId }: { eventId: string }) {
     }
   }, [eventId]);
 
-  useEffect(() => {
-    void loadEventAndRegistration();
-  }, [loadEventAndRegistration]);
+  usePageLoad(loadEventAndRegistration);
 
   const handleRegister = async () => {
     setIsRegistering(true);

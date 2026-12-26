@@ -1,7 +1,7 @@
 """Event Registration persistence repository abstraction."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -170,24 +170,33 @@ class RegistrationRepository:
         limit: int = 20,
         start_after: datetime | None = None,
         start_before: datetime | None = None,
+        upcoming_only: bool = False,
     ) -> tuple[list[EventRegistration], int]:
-        """List all event registrations for a specific volunteer profile."""
+        """List event registrations for a specific volunteer profile."""
         stmt = select(EventRegistration).where(
             EventRegistration.volunteer_profile_id == volunteer_profile_id
         )
-        if start_after is not None or start_before is not None:
+        needs_event_join = start_after is not None or start_before is not None or upcoming_only
+        if needs_event_join:
             stmt = stmt.join(Event, Event.id == EventRegistration.event_id)
             if start_after is not None:
                 stmt = stmt.where(Event.start_time >= start_after)
             if start_before is not None:
                 stmt = stmt.where(Event.start_time < start_before)
+            if upcoming_only:
+                now_utc = datetime.now(UTC)
+                stmt = stmt.where(
+                    EventRegistration.status.in_(("SUBSCRIBED", "SELECTED", "WAITLISTED")),
+                    Event.start_time >= now_utc,
+                )
 
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total_res = await db.execute(count_stmt)
         total = total_res.scalar() or 0
 
+        order_clause = Event.start_time.asc() if upcoming_only else EventRegistration.created_at.desc()
         stmt = (
-            stmt.order_by(EventRegistration.created_at.desc())
+            stmt.order_by(order_clause)
             .offset(skip)
             .limit(limit)
             .options(

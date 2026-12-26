@@ -20,10 +20,10 @@ from src.core.security import get_password_hash
 from src.models.admin import AuditLog
 from src.models.applications import VolunteerApplication
 from src.models.communications import CommunicationJob
-from src.models.events import Event, EventRegistration
 from src.models.consent import ConsentRecord
-from src.models.volunteers import VolunteerProfile
+from src.models.events import Event
 from src.models.users import PasswordResetToken, User
+from src.models.volunteers import VolunteerProfile
 
 
 @pytest.mark.asyncio
@@ -268,13 +268,18 @@ async def test_volunteer_application_journeys(client: AsyncClient, async_db: Asy
     assert reg_corp_res.status_code == 201
     corp_user_id = reg_corp_res.json()["user_id"]
 
-    # 2.4 Login before email verification is rejected with 403
+    # Status-page sign-in is allowed. Event access must remain blocked until approval.
+    async def check_restricted_login(response, expected_status):
+        assert response.status_code == 200
+        assert response.json()["user"]["status"] == expected_status
+        headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+        assert (await client.get("/api/v1/events", headers=headers)).status_code == 403
+
     student_login_pre = await client.post(
         "/api/v1/auth/login",
         json={"email": student_payload["email"], "password": student_payload["password"]},
     )
-    assert student_login_pre.status_code == 403
-    assert "verify" in student_login_pre.text.lower()
+    await check_restricted_login(student_login_pre, "PENDING_VERIFICATION")
 
     # Verify email for student, alumni, and corporate
     for email in [student_payload["email"], alumni_payload["email"], corporate_payload["email"]]:
@@ -291,13 +296,12 @@ async def test_volunteer_application_journeys(client: AsyncClient, async_db: Asy
         assert v_res.status_code == 200
         assert v_res.json()["status"] == "PENDING_APPROVAL"
 
-    # Login before admin approval is rejected with 403 indicating PENDING_APPROVAL
+    # Email verification permits status tracking while the review is pending.
     student_login_pending = await client.post(
         "/api/v1/auth/login",
         json={"email": student_payload["email"], "password": student_payload["password"]},
     )
-    assert student_login_pending.status_code == 403
-    assert "pending" in student_login_pending.text.lower() or "approval" in student_login_pending.text.lower()
+    await check_restricted_login(student_login_pending, "PENDING_APPROVAL")
 
     # 2.5 Admin reviews and approves Student and Alumni
     student_app = (
@@ -356,13 +360,12 @@ async def test_volunteer_application_journeys(client: AsyncClient, async_db: Asy
     student_token = student_login_after.json()["access_token"]
     student_headers = {"Authorization": f"Bearer {student_token}"}
 
-    # 2.8 Verify Corporate login returns status REJECTED (403 with rejection notice)
+    # 2.8 Verify Corporate login returns status REJECTED
     corp_login_after = await client.post(
         "/api/v1/auth/login",
         json={"email": corporate_payload["email"], "password": corporate_payload["password"]},
     )
-    assert corp_login_after.status_code == 403
-    assert "rejected" in corp_login_after.text.lower()
+    await check_restricted_login(corp_login_after, "REJECTED")
 
     # 2.9 Unauthorized access attempt: Student cannot access admin endpoints
     unauth_admin_res = await client.get("/api/v1/admin/dashboard", headers=student_headers)
@@ -416,7 +419,7 @@ async def test_event_discovery_and_registration(client: AsyncClient, async_db: A
         json={"email": admin.email, "password": "AdminPass123!"},
     )
     admin_token = admin_login.json()["access_token"]
-    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    assert admin_token
 
     # 3.1 Create 1st published event
     now = datetime.now(UTC)

@@ -1,5 +1,6 @@
 "use client";
 
+import { eventPresentation } from "@/lib/event-presentation";
 import React from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -33,10 +34,7 @@ export function RecommendedEventsSection({
     const startDate = ev.start_time ? new Date(ev.start_time) : null;
     const dateStr = startDate ? format(startDate, "d MMM yyyy") : "Upcoming";
     const isOnline = ev.mode === "ONLINE";
-    const isSchool = ev.category.toLowerCase().includes("school");
-    const imageSrc = isSchool
-      ? "/assets/maatram/photography/school-visit.jpg"
-      : "/assets/maatram/photography/mock-interview.jpg";
+    const { label, imageSrc, badgeClass } = eventPresentation(ev.category);
 
     return {
       id: ev.id,
@@ -44,7 +42,7 @@ export function RecommendedEventsSection({
       category: ev.category,
       mode: ev.mode,
       date: dateStr,
-      location: ev.location || (isOnline ? "Virtual Meet" : "Field Location"),
+      location: isOnline ? "Online" : ev.location,
       description:
         ev.description ||
         "Engage with motivated scholars and make an enduring impact through Maatram volunteering.",
@@ -52,9 +50,7 @@ export function RecommendedEventsSection({
       modePill: isOnline
         ? { label: "Online", bg: "bg-[#EDE9FE] text-[#6D28D9] border-[#DDD6FE]" }
         : { label: "Onsite", bg: "bg-[#DCFCE7] text-[#166534] border-[#BBF7D0]" },
-      categoryPill: isSchool
-        ? { label: ev.category, bg: "bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]" }
-        : { label: ev.category, bg: "bg-[#E0F2FE] text-[#0369A1] border-[#BAE6FD]" },
+      categoryPill: { label, bg: badgeClass },
     };
   });
 
@@ -64,8 +60,8 @@ export function RecommendedEventsSection({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-[#1F2421]">
           <Flame className="w-5 h-5 text-[#D97706] fill-[#F5B817]" />
-          <h3 className="text-base sm:text-lg font-extrabold tracking-tight">
-            Recently Viewed / Recommended Opportunities
+          <h3 className="text-base sm:text-lg font-extrabold tracking-tight text-[#1B2B48]">
+            Upcoming Opportunities
           </h3>
         </div>
         <Link

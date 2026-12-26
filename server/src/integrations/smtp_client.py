@@ -243,8 +243,8 @@ class GmailSMTPClient:
             idempotency_key=idempotency_key,
         )
 
-        success, msg_id, error = await asyncio.to_thread(self._send_sync, to, msg)
-        return EmailResponse(success=success, message_id=msg_id, error=error)
+        success, delivered_id, error = await asyncio.to_thread(self._send_sync, to, msg)
+        return EmailResponse(success=success, message_id=delivered_id, error=error)
 
 
 gmail_smtp_client = GmailSMTPClient()

@@ -122,6 +122,7 @@ class AttendanceRecordResponse(BaseSchema):
     volunteer_name: str | None = None
     volunteer_email: str | None = None
     event_title: str | None = None
+    points_earned: Decimal | None = None
     check_in_time: datetime
     check_out_time: datetime | None = None
     duration_minutes: int | None = None

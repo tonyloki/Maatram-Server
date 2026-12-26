@@ -116,6 +116,8 @@ class GamificationSummaryResponse(BaseSchema):
     total_hours: Decimal = Decimal("0.00")
     completed_events_count: int = 0
     badges_earned_count: int = 0
+    active_badges_unlocked: int = 0
+    active_badges_total: int = 0
     rank: int | None = None
     cycle_year: int
 

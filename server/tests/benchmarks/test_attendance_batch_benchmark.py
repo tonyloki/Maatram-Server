@@ -6,16 +6,15 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.conftest import test_engine
 from src.core.security import get_password_hash
-from src.models.attendance import AttendanceRecord
 from src.models.events import Event, EventRegistration
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
 from src.services.attendance_service import attendance_service
+from tests.conftest import test_engine
 
 
 class QueryCounter:
@@ -115,6 +114,7 @@ async def test_batch_attendance_100_volunteers_benchmark(async_db: AsyncSession)
         current_user=admin,
     )
     elapsed_in_ms = (time.perf_counter() - start_in) * 1000
+    print(f"Batch check-in took {elapsed_in_ms:.2f} ms")
     queries_in = counter.count
 
     event.remove(test_engine.sync_engine, "before_cursor_execute", counter)
@@ -140,6 +140,7 @@ async def test_batch_attendance_100_volunteers_benchmark(async_db: AsyncSession)
         current_user=admin,
     )
     elapsed_out_ms = (time.perf_counter() - start_out) * 1000
+    print(f"Batch check-out took {elapsed_out_ms:.2f} ms")
     queries_out = counter_out.count
 
     event.remove(test_engine.sync_engine, "before_cursor_execute", counter_out)

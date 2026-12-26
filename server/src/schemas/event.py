@@ -264,6 +264,7 @@ class EventListItem(BaseSchema):
     """Concise event summary item for directory and volunteer discovery listings."""
 
     id: uuid.UUID
+    description: str | None = None
     title: str
     category: str
     mode: str

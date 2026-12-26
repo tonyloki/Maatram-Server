@@ -17,7 +17,6 @@ from src.core.exceptions import (
     InvalidCredentialsException,
     InvalidTokenException,
     MobileAlreadyExistsException,
-    RateLimitExceededException,
     SessionRevokedException,
     TokenExpiredException,
     TokenReuseDetectedException,
@@ -30,13 +29,11 @@ from src.core.security import (
     generate_csrf_token,
     generate_otp,
     generate_refresh_token,
-    get_password_hash,
     get_password_hash_async,
     hash_otp,
     hash_token,
     validate_password_strength,
     verify_otp,
-    verify_password,
     verify_password_async,
 )
 from src.models.applications import VolunteerApplication
@@ -132,6 +129,7 @@ class AuthService:
 
         # 6. Create base VolunteerProfile
         profile = VolunteerProfile(
+            availability=(request.availability or "").strip() or None,
             user_id=user.id,
             first_name=request.first_name.strip(),
             last_name=request.last_name.strip(),
@@ -160,6 +158,7 @@ class AuthService:
         # 7. Create category-specific profile
         if request.category == "STUDENT" and request.student_details:
             student = StudentProfile(
+                skills=request.student_details.skills,
                 volunteer_profile_id=profile.id,
                 college_name=request.student_details.college_name.strip(),
                 degree=request.student_details.degree.strip(),

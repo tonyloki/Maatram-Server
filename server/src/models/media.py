@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -23,6 +24,9 @@ class MediaAsset(Base, UUIDPrimaryKeyMixin):
 
     __tablename__ = "media_assets"
 
+    delete_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True
+    )
     public_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     secure_url: Mapped[str] = mapped_column(String(512), nullable=False)
     asset_type: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -69,6 +73,9 @@ class EventPhoto(Base, UUIDPrimaryKeyMixin):
         nullable=False,
     )
     caption: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    consent_reviewed: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
     is_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
@@ -82,3 +89,16 @@ class EventPhoto(Base, UUIDPrimaryKeyMixin):
 
 from src.models.events import Event  # noqa: E402
 from src.models.users import User  # noqa: E402
+
+
+class EventPhotoTag(Base, UUIDPrimaryKeyMixin):
+    """Persist depicted volunteers so gallery access follows current consent."""
+
+    __tablename__ = "event_photo_tags"
+    photo_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("event_photos.id", ondelete="CASCADE"))
+    volunteer_profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("volunteer_profiles.id", ondelete="RESTRICT"), index=True
+    )
+    __table_args__ = (
+        UniqueConstraint("photo_id", "volunteer_profile_id", name="uq_event_photo_tag"),
+    )

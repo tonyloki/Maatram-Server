@@ -48,6 +48,7 @@ class HomeRepository {
       '/events',
       queryParameters: {
         'status': 'PUBLISHED',
+        'upcoming_only': true,
         'limit': limit,
         'page': 1,
         if (cycleYear != null) 'cycle_year': cycleYear,
@@ -69,6 +70,7 @@ class HomeRepository {
     final response = await _apiClient.get<Map<String, dynamic>>(
       '/registrations/me',
       queryParameters: {
+        'upcoming_only': true,
         'limit': limit,
         'page': 1,
         if (cycleYear != null) 'cycle_year': cycleYear,

@@ -1,6 +1,7 @@
 """Core domain service for Cloudinary signed media uploads, asset registration, and event galleries."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,11 +14,14 @@ from src.core.exceptions import (
 )
 from src.core.logging import get_logger
 from src.integrations.cloudinary_client import cloudinary_client
+from src.models.admin import AuditLog
 from src.models.attendance import AttendanceRecord
 from src.models.consent import ConsentRecord
 from src.models.events import Event, EventRegistration
+from src.models.media import MediaAsset
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
+from src.repositories.event_repo import event_repository
 from src.repositories.media_repo import MediaRepository, media_repository
 from src.schemas.media import (
     EventGalleryResponse,
@@ -83,6 +87,8 @@ class MediaService:
         # Check uniqueness of public_id
         existing = await self.repo.get_asset_by_public_id(db, payload.public_id)
         if existing:
+            if existing.delete_requested_at is not None:
+                raise ConflictException("Asset deletion is pending.")
             if existing.uploaded_by_user_id == user.id:
                 return MediaAssetResponse.model_validate(existing)
             raise ConflictException(
@@ -110,7 +116,7 @@ class MediaService:
         asset_id: uuid.UUID,
     ) -> bool:
         """Delete media asset with object-level authorization."""
-        asset = await self.repo.get_asset_by_id(db, asset_id)
+        asset = await self.repo.lock_asset(db, asset_id)
         if not asset:
             raise NotFoundException("Media asset not found.")
 
@@ -118,12 +124,51 @@ class MediaService:
         if user.role not in ("ADMIN", "SUPER_ADMIN") and asset.uploaded_by_user_id != user.id:
             raise ForbiddenException("You cannot delete media assets uploaded by another user.")
 
+        if asset.delete_requested_at is not None:
+            raise ConflictException("Asset deletion is pending.")
+        if await self.repo.has_gallery_links(db, asset.id):
+            raise ConflictException("Remove the gallery link before deleting this asset.")
+
+        # Commit the intent first. No DB lock is held while waiting for Cloudinary.
+        asset.delete_requested_at = datetime.now(UTC)
+        await db.commit()
+        return await self._finish_deletion(db, asset)
+
+    async def recover_deletions(self, db: AsyncSession) -> None:
+        now = datetime.now(UTC)
+        assets = await self.repo.interrupted_deletions(db, now - timedelta(minutes=5))
+        for asset in assets:
+            asset.delete_requested_at = now
+        await db.commit()
+        for asset in assets:
+            await self._finish_deletion(db, asset, recovering=True)
+
+    async def _finish_deletion(
+        self, db: AsyncSession, asset: MediaAsset, *, recovering: bool = False
+    ) -> bool:
         public_id = asset.public_id
+        is_raw_doc = (
+            asset.asset_type in ("PARENTAL_CONSENT", "DOCUMENT")
+            and (asset.format or "").strip().lower().replace(".", "") == "pdf"
+        )
+        resource_type = "raw" if is_raw_doc else "image"
+
+        # Destroy remote asset first so DB record is preserved if external deletion fails
+        destroyed = await cloudinary_client.destroy_asset(public_id, resource_type=resource_type)
+        if not destroyed:
+            if recovering:
+                logger.warning("Media cleanup will retry for asset %s", asset.id)
+                return False
+            asset.delete_requested_at = None
+            await db.commit()
+            raise DomainException(
+                "Failed to delete media asset from external storage. Database record was preserved.",
+                status_code=502,
+                code="EXTERNAL_MEDIA_DELETE_FAILED",
+            )
+
         await self.repo.delete_asset(db, asset)
         await db.commit()
-
-        # Remote destruction
-        await cloudinary_client.destroy_asset(public_id)
         return True
 
     async def add_event_photo(
@@ -145,14 +190,11 @@ class MediaService:
             raise NotFoundException("Event not found.")
 
         # Verify media asset exists
-        asset = await self.repo.get_asset_by_id(db, payload.media_asset_id)
+        asset = await self.repo.lock_asset(db, payload.media_asset_id)
+        if asset and asset.delete_requested_at is not None:
+            raise ConflictException("Asset deletion is pending.")
         if not asset:
             raise NotFoundException("Media asset not found.")
-
-        # Check existing binding
-        pair = await self.repo.get_event_photo_pair(db, event_id, payload.media_asset_id)
-        if pair:
-            return EventPhotoResponse.model_validate(pair)
 
         # Media Consent Governance for tagged volunteers
         if payload.tagged_volunteer_ids:
@@ -171,12 +213,35 @@ class MediaService:
                         code="MEDIA_CONSENT_REQUIRED",
                     )
 
-        await self.repo.add_event_photo(
-            db=db,
-            event_id=event_id,
-            media_asset_id=payload.media_asset_id,
-            caption=payload.caption,
-            is_featured=payload.is_featured,
+        pair = await self.repo.get_event_photo_pair(db, event_id, payload.media_asset_id)
+        tags = set(payload.tagged_volunteer_ids)
+        previous = None
+        if pair:
+            existing = await self.repo.photo_tags(db, pair.id)
+            if not existing.issubset(tags):
+                raise ConflictException("Review must include all previously tagged volunteers.")
+            previous = {"reviewed": pair.consent_reviewed, "tags": sorted(map(str, existing))}
+            await self.repo.add_tags(db, pair.id, tags - existing)
+        else:
+            pair = await self.repo.add_event_photo(
+                db=db,
+                event_id=event_id,
+                media_asset_id=payload.media_asset_id,
+                caption=payload.caption,
+                is_featured=payload.is_featured,
+                tagged_volunteer_ids=payload.tagged_volunteer_ids,
+            )
+        pair.consent_reviewed = True
+        db.add(
+            AuditLog(
+                actor_user_id=user.id,
+                action="EVENT_PHOTO_REVIEWED",
+                resource_type="event_photo",
+                resource_id=str(pair.id),
+                old_state=previous,
+                new_state={"reviewed": True, "tags": sorted(map(str, tags))},
+                reason="Administrator confirmed depicted volunteers for gallery publication.",
+            )
         )
         await db.commit()
         # Reload with asset relation
@@ -193,9 +258,12 @@ class MediaService:
         )
 
     async def get_event_gallery(
-        self, db: AsyncSession, event_id: uuid.UUID
+        self, db: AsyncSession, event_id: uuid.UUID, user: User
     ) -> EventGalleryResponse:
-        """Fetch all photos in event gallery."""
+        """Apply the event visibility rules before reading its reviewed gallery."""
+        event = await event_repository.get_by_id(db, event_id)
+        if not event or (event.status == "DRAFT" and user.role not in ("ADMIN", "SUPER_ADMIN")):
+            raise NotFoundException("Event not found.")
         photos = await self.repo.get_event_photos(db, event_id)
         dtos: list[EventPhotoResponse] = []
         for p in photos:

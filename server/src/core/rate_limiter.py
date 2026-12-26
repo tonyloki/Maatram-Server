@@ -10,10 +10,11 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import text
+from sqlalchemy import DateTime, bindparam, delete, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.exceptions import RateLimitExceededException
+from src.models.rate_limit import RateLimitAttempt
 
 
 class InMemoryRateLimiter:
@@ -39,7 +40,7 @@ class InMemoryRateLimiter:
             timestamps = [ts for ts in self._records[key] if ts > window_start]
             if len(timestamps) >= max_requests:
                 self._records[key] = timestamps
-                raise RateLimitExceededException(message=error_message)
+                raise RateLimitExceededException(message=error_message, retry_after=window_seconds)
 
             timestamps.append(now)
             self._records[key] = timestamps
@@ -87,7 +88,10 @@ class PostgreSQLRateLimiter:
                 ELSE rate_limit_attempts.window_start
               END
             RETURNING attempt_count;
-        """)
+        """).bindparams(
+            bindparam("now", type_=DateTime(timezone=True)),
+            bindparam("cutoff", type_=DateTime(timezone=True)),
+        )
 
         result = await db.execute(
             upsert_stmt,
@@ -101,17 +105,15 @@ class PostgreSQLRateLimiter:
         )
         attempt_count = result.scalar_one()
 
-        # Opportunistic cleanup of expired windows older than 24 hours
-        try:
-            old_cutoff = now - timedelta(hours=24)
-            await db.execute(
-                text("DELETE FROM rate_limit_attempts WHERE window_start < :old_cutoff"),
-                {"old_cutoff": old_cutoff},
-            )
-        except Exception:
-            pass
-
         return bool(attempt_count <= max_attempts)
+
+    async def purge_expired(self, db: AsyncSession) -> None:
+        """Keep cleanup scans out of the authentication request transaction."""
+        await db.execute(
+            delete(RateLimitAttempt)
+            .where(RateLimitAttempt.window_start < datetime.now(UTC) - timedelta(hours=24))
+            .execution_options(synchronize_session=False)
+        )
 
     async def reset(self, db: AsyncSession) -> None:
         """Clear all rate limit records (useful in automated tests)."""

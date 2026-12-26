@@ -5,7 +5,7 @@ from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.models.users import User
 from src.models.volunteers import (
@@ -25,11 +25,11 @@ class VolunteerRepository:
             select(VolunteerProfile)
             .where(VolunteerProfile.id == profile_id)
             .options(
-                selectinload(VolunteerProfile.student_profile),
-                selectinload(VolunteerProfile.alumni_profile),
-                selectinload(VolunteerProfile.corporate_profile),
-                selectinload(VolunteerProfile.user),
-                selectinload(VolunteerProfile.avatar_media),
+                joinedload(VolunteerProfile.student_profile),
+                joinedload(VolunteerProfile.alumni_profile),
+                joinedload(VolunteerProfile.corporate_profile),
+                joinedload(VolunteerProfile.user),
+                joinedload(VolunteerProfile.avatar_media),
             )
             .execution_options(populate_existing=True)
         )
@@ -42,11 +42,11 @@ class VolunteerRepository:
             select(VolunteerProfile)
             .where(VolunteerProfile.user_id == user_id)
             .options(
-                selectinload(VolunteerProfile.student_profile),
-                selectinload(VolunteerProfile.alumni_profile),
-                selectinload(VolunteerProfile.corporate_profile),
-                selectinload(VolunteerProfile.user),
-                selectinload(VolunteerProfile.avatar_media),
+                joinedload(VolunteerProfile.student_profile),
+                joinedload(VolunteerProfile.alumni_profile),
+                joinedload(VolunteerProfile.corporate_profile),
+                joinedload(VolunteerProfile.user),
+                joinedload(VolunteerProfile.avatar_media),
             )
         )
         result = await db.execute(stmt)

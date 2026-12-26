@@ -269,7 +269,7 @@ async def validation_exception_handler(
 
     now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
             "error_code": "VALIDATION_ERROR",
             "message": "Input validation failed",

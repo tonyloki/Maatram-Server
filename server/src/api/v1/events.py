@@ -7,8 +7,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user, get_db, require_role, verify_csrf
+from src.api.deps import (
+    get_catalogue_viewer,
+    get_current_user,
+    get_db,
+    get_event_user,
+    require_role,
+    verify_csrf,
+)
 from src.models.users import User
+from src.repositories.user_repo import CatalogueSession
 from src.schemas.event import (
     EventCreateRequest,
     EventDuplicateRequest,
@@ -60,7 +68,7 @@ async def create_event(
 )
 async def list_events(
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[CatalogueSession, Depends(get_catalogue_viewer)],
     status: str | None = Query(default=None, description="Filter by event status (Admin only)"),
     category: str | None = Query(default=None, description="Filter by event category"),
     mode: str | None = Query(default=None, description="Filter by ONLINE or OFFLINE"),
@@ -72,6 +80,8 @@ async def list_events(
     cycle_year: int | None = Query(
         default=None, ge=2020, le=2100, description="Filter by Asia/Kolkata calendar year"
     ),
+    upcoming_only: bool = Query(default=False, description="Only events that have not started"),
+    latest_first: bool = Query(default=False, description="Order by descending event start time"),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> EventListResponse:
@@ -86,6 +96,8 @@ async def list_events(
         to_date=to_date,
         search=search,
         cycle_year=cycle_year,
+        upcoming_only=upcoming_only,
+        latest_first=latest_first,
         page=page,
         page_size=limit,
     )
@@ -100,7 +112,7 @@ async def list_events(
 async def get_event(
     event_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_event_user)],
 ) -> EventResponse:
     """Get full event details. Volunteers cannot view DRAFT events."""
     return await event_service.get_event(db=db, event_id=event_id, current_user=current_user)

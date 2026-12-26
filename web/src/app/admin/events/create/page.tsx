@@ -1,5 +1,6 @@
 "use client";
 
+import { eventCategoryOptions } from "@/lib/event-presentation";
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -44,9 +45,9 @@ export default function CreateEventPage() {
       setLoading(true);
       setError(null);
 
-      const startIso = new Date(`${startDate}T${startTime}:00`).toISOString();
-      const endIso = new Date(`${endDate || startDate}T${endTime}:00`).toISOString();
-      const regIso = new Date(`${regDeadlineDate}T${regDeadlineTime}:00`).toISOString();
+      const startIso = new Date(`${startDate}T${startTime}:00+05:30`).toISOString();
+      const endIso = new Date(`${endDate || startDate}T${endTime}:00+05:30`).toISOString();
+      const regIso = new Date(`${regDeadlineDate}T${regDeadlineTime}:00+05:30`).toISOString();
 
       const payload = {
         title: title.trim(),
@@ -127,11 +128,9 @@ export default function CreateEventPage() {
               onChange={(e) => setCategory(e.target.value as EventCategory)}
               className="w-full text-sm p-3 bg-stone-50 border border-stone-300 rounded-lg text-charcoal-900 focus:outline-hidden focus:ring-2 focus:ring-[#F5B817]"
             >
-              <option value="SCHOOL_VISIT">School Visit</option>
-              <option value="MOCK_INTERVIEW">Mock Interview Session</option>
-              <option value="BGV_SUPPORT">BGV Verification Support</option>
-              <option value="CAREER_GUIDANCE">Career Guidance Workshop</option>
-              <option value="OTHER">Other Community Event</option>
+              {eventCategoryOptions.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </div>
 
@@ -197,7 +196,7 @@ export default function CreateEventPage() {
 
         {/* Schedule */}
         <div className="pt-4 border-t border-stone-100">
-          <h3 className="text-sm font-bold text-charcoal-900 mb-3">Event Schedule & Deadlines</h3>
+          <h3 className="text-sm font-bold text-charcoal-900 mb-3">Event Schedule & Deadlines (India Standard Time)</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-charcoal-600 mb-1">Start Date *</label>
@@ -208,7 +207,11 @@ export default function CreateEventPage() {
                 onChange={(e) => {
                   setStartDate(e.target.value);
                   if (!endDate) setEndDate(e.target.value);
-                  if (!regDeadlineDate) setRegDeadlineDate(e.target.value);
+                  if (!regDeadlineDate && e.target.value) {
+                    const previousDay = new Date(e.target.value);
+                    previousDay.setUTCDate(previousDay.getUTCDate() - 1);
+                    setRegDeadlineDate(previousDay.toISOString().slice(0, 10));
+                  }
                 }}
                 className="w-full text-xs p-2.5 bg-stone-50 border border-stone-300 rounded-lg"
               />

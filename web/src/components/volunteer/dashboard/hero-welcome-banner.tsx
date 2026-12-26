@@ -2,6 +2,7 @@
 
 import React from "react";
 import Image from "next/image";
+import type { RegistrationResponse } from "@/types";
 import Link from "next/link";
 import { CheckCircle2, ArrowRight } from "lucide-react";
 
@@ -9,17 +10,22 @@ interface HeroWelcomeBannerProps {
   displayName: string;
   category: string;
   status: string;
+  nextRegistration?: RegistrationResponse;
 }
 
 export function HeroWelcomeBanner({
   displayName,
   category,
   status,
+  nextRegistration,
 }: HeroWelcomeBannerProps) {
   const categoryLabel = category.toLowerCase().includes("volunteer")
     ? category
     : `${category} Volunteer`;
 
+  const next = nextRegistration?.event;
+  const participation = nextRegistration?.status === "SELECTED" ? "Selected"
+    : nextRegistration?.status === "WAITLISTED" ? "Waitlisted" : "Registered";
   const isApproved = status === "APPROVED" || status === "ACTIVE";
 
   return (
@@ -60,16 +66,18 @@ export function HeroWelcomeBanner({
 
           {/* Subtitle */}
           <p className="text-xs sm:text-sm text-[#4B5563] leading-relaxed max-w-lg">
-            Thank you for mentoring scholars and supporting higher education access across government schools and colleges.
+            {next
+              ? `${participation} ? ${next.title} ? ${new Date(next.start_time).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}`
+              : "Find an upcoming opportunity that fits your schedule."}
           </p>
 
           {/* CTA Action */}
           <div className="pt-1.5">
             <Link
-              href="/volunteer/events"
+              href={next ? `/volunteer/events/${next.id}` : "/volunteer/events"}
               className="inline-flex items-center gap-2 bg-[#F5B817] hover:bg-[#E5A800] active:bg-[#C99200] text-[#1F2421] font-extrabold text-xs sm:text-sm px-5 py-2.5 rounded-full shadow-sm shadow-[#F5B817]/35 transition-all transform hover:-translate-y-0.5"
             >
-              <span>Discover Opportunities</span>
+              <span>{next ? "View event details" : "Discover opportunities"}</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>

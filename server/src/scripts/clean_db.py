@@ -1,11 +1,13 @@
 import asyncio
 import uuid
-from sqlalchemy import text
+
+from sqlalchemy import CursorResult, text
+
 from src.core.database import AsyncSessionLocal
 
 ADMIN_ID = uuid.UUID("74fc0b98-9075-486c-9bca-c689f189d805")
 
-async def clean_database():
+async def clean_database() -> None:
     print(f"Preserving Admin User ID: {ADMIN_ID}")
     
     tables_to_truncate = [
@@ -61,6 +63,8 @@ async def clean_database():
             text("DELETE FROM users WHERE id != :admin_id"),
             {"admin_id": ADMIN_ID}
         )
+        if not isinstance(del_res, CursorResult):
+            raise RuntimeError("Missing database row count")
         print(f"Deleted {del_res.rowcount} non-admin users.")
 
         # Reset admin account state

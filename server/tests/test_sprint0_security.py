@@ -25,7 +25,6 @@ from src.core.security import (
 from src.models.users import User, UserSession
 from src.models.volunteers import ConsentRecord, VolunteerProfile
 
-
 # ==============================================================================
 # 1. Cryptographic CSRF Token Unit Tests
 # ==============================================================================
@@ -97,6 +96,7 @@ def test_csrf_token_legacy_two_part_support():
     import hashlib
     import hmac
     import secrets
+
     from src.core.config import settings
 
     session_id = uuid.uuid4()
@@ -759,7 +759,7 @@ async def test_auth_full_lifecycle_login_refresh_logout_logout_all(client: Async
         headers={"Origin": "http://localhost:3000"},
     )
     assert login_res.status_code == 200
-    access_token = login_res.json()["access_token"]
+    assert login_res.json()["access_token"]
     csrf_token = client.cookies.get("csrf_token")
 
     # 2. Refresh

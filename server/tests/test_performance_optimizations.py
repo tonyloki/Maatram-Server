@@ -12,27 +12,20 @@ Validates:
 import asyncio
 import io
 import uuid
-from decimal import Decimal
+
 import openpyxl
 import pytest
-from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
 from src.core.security import (
-    get_password_hash,
     get_password_hash_async,
     verify_password,
     verify_password_async,
 )
-from src.models.events import Event, EventRegistration
-from src.models.users import User
-from src.models.volunteers import VolunteerProfile
 from src.repositories.event_repo import event_repository
-from src.repositories.registration_repo import registration_repository
 from src.repositories.report_repo import report_repository
-from src.services.event_service import event_service
-from src.services.report_service import _generate_excel_bytes, report_service
+from src.services.report_service import _generate_excel_bytes
 
 
 @pytest.mark.asyncio
@@ -69,22 +62,16 @@ async def test_argon2id_concurrent_execution():
 
 
 @pytest.mark.asyncio
-async def test_batch_registration_counts_empty_and_zero():
+async def test_batch_registration_counts_empty_and_zero(async_db: AsyncSession):
     """Verify get_batch_registration_counts handles empty input and events with zero registrations."""
     # 1. Empty list
-    res_empty = await event_repository.get_batch_registration_counts(None, [])
+    res_empty = await event_repository.get_batch_registration_counts(async_db, [])
     assert res_empty == {}
     
     # 2. Non-existent random event ID
     random_id = uuid.uuid4()
-    # Mocking or executing against DB:
-    # Here we test data structure handling
-    counts = {
-        "registered": 0,
-        "selected": 0,
-        "waitlisted": 0,
-    }
-    assert counts["registered"] == 0
+    counts = await event_repository.get_batch_registration_counts(async_db, [random_id])
+    assert counts == {random_id: {"registered": 0, "selected": 0, "waitlisted": 0}}
 
 
 @pytest.mark.asyncio

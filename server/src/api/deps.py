@@ -1,11 +1,12 @@
 """FastAPI dependency injection for database sessions, security, RBAC, and CSRF protection."""
 
+import asyncio
 import hmac
 import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Cookie, Depends, Header, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -24,7 +25,7 @@ from src.core.exceptions import (
 )
 from src.core.security import decode_access_token, ensure_utc, verify_csrf_token
 from src.models.users import User, UserSession
-from src.repositories.user_repo import user_repository
+from src.repositories.user_repo import CatalogueSession, user_repository
 
 # Optional Bearer security scheme so OpenAPI documents Bearer auth
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -48,24 +49,11 @@ async def get_current_session(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> tuple[UserSession, dict[str, str]]:
     """Verify JWT access token and active server-side database session."""
-    payload = decode_access_token(token)
-    session_id_str = payload.get("session_id")
-    if not session_id_str:
-        raise InvalidTokenException("Missing session identifier in token.")
-
-    try:
-        session_id = uuid.UUID(session_id_str)
-    except (ValueError, TypeError):
-        raise InvalidTokenException("Invalid session UUID format.") from None
-
+    session_id, payload = _session_claims(token)
     session = await user_repository.get_session_by_id(db, session_id)
-    if not session or session.is_revoked:
+    if session is None:
         raise SessionRevokedException("Session has been revoked.")
-
-    now = datetime.now(UTC)
-    if ensure_utc(session.expires_at) < now:
-        raise TokenExpiredException("Session has expired.")
-
+    _validate_session(session, payload)
     return session, payload
 
 
@@ -73,26 +61,105 @@ async def get_current_user(
     session_and_payload: Annotated[
         tuple[UserSession, dict[str, str]], Depends(get_current_session)
     ],
-    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
     """Resolve and validate the active authenticated user record."""
-    session, payload = session_and_payload
+    session, _ = session_and_payload
+    user = session.user
+    if user is None:
+        raise UnauthorizedException("User account does not exist or is inactive.")
+    _validate_account(user)
+    return user
+
+
+def _session_claims(token: str) -> tuple[uuid.UUID, dict[str, str]]:
+    payload = decode_access_token(token)
+    try:
+        return uuid.UUID(payload["session_id"]), payload
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise InvalidTokenException("Invalid session UUID format.") from None
+
+
+def _validate_session(session: UserSession | CatalogueSession, payload: dict[str, str]) -> None:
+    if session.is_revoked:
+        raise SessionRevokedException("Session has been revoked.")
+    if ensure_utc(session.expires_at) <= datetime.now(UTC):
+        raise TokenExpiredException("Session has expired.")
     user_id_str = payload.get("sub")
     if not user_id_str:
         raise InvalidTokenException("Missing subject user ID in token.")
 
     try:
         user_id = uuid.UUID(user_id_str)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, AttributeError):
         raise InvalidTokenException("Invalid user ID UUID format.") from None
 
-    user = await user_repository.get_by_id(db, user_id)
-    if not user or not user.is_active:
+    if session.user_id != user_id:
+        raise InvalidTokenException("Session does not belong to token subject.")
+
+
+def _validate_account(user: User | CatalogueSession) -> None:
+    if not user.is_active:
         raise UnauthorizedException("User account does not exist or is inactive.")
 
     if user.status == "SUSPENDED":
         raise AccountSuspendedException()
 
+
+# Collect only requests ready in this event-loop turn. Remove the batch before
+# issuing SQL so a later request can never reuse an earlier authorization result.
+type _SessionBatch = tuple[set[uuid.UUID], asyncio.Future[dict[uuid.UUID, CatalogueSession] | None]]
+_batches: dict[tuple[asyncio.AbstractEventLoop, object], _SessionBatch] = {}
+
+
+async def get_catalogue_viewer(
+    token: Annotated[str, Depends(get_token_str)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CatalogueSession:
+    session_id, payload = _session_claims(token)
+    loop = asyncio.get_running_loop()
+    key = (loop, db.bind)
+    batch = _batches.get(key)
+    if batch is None:
+        ids = {session_id}
+        pending: asyncio.Future[dict[uuid.UUID, CatalogueSession] | None] = loop.create_future()
+        _batches[key] = (ids, pending)
+        try:
+            try:
+                await asyncio.sleep(0)
+            finally:
+                if _batches.get(key, (None, None))[1] is pending:
+                    del _batches[key]
+            records = await user_repository.catalogue_sessions(db, ids)
+            pending.set_result(records)
+        finally:
+            if not pending.done():
+                pending.set_result(None)
+    else:
+        ids, pending = batch
+        ids.add(session_id)
+        if len(ids) >= 128:
+            del _batches[key]
+        result = await asyncio.shield(pending)
+        if result is None:
+            # The request that owned the DB session was interrupted.
+            result = await user_repository.catalogue_sessions(db, {session_id})
+        records = result
+    viewer = records.get(session_id)
+    if viewer is None:
+        raise SessionRevokedException("Session has been revoked.")
+    _validate_session(viewer, payload)
+    _validate_account(viewer)
+    _require_event_access(viewer)
+    return viewer
+
+
+def _require_event_access(user: User | CatalogueSession) -> None:
+    if user.status != "APPROVED":
+        raise ForbiddenException("Event access requires an approved account.")
+
+
+async def get_event_user(user: Annotated[User, Depends(get_current_user)]) -> User:
+    _require_event_access(user)
     return user
 
 
@@ -193,9 +260,7 @@ async def verify_csrf(
     if csrf_token_cookie:
         clean_cookie_token = csrf_token_cookie.strip()
         if not hmac.compare_digest(clean_header_token, clean_cookie_token):
-            raise CSRFValidationException(
-                "CSRF token mismatch between header and cookie."
-            )
+            raise CSRFValidationException("CSRF token mismatch between header and cookie.")
 
     # D. Cryptographic verification & session binding
     payload = bearer_payload
@@ -205,7 +270,7 @@ async def verify_csrf(
         except (TokenExpiredException, InvalidTokenException):
             raise CSRFValidationException(
                 "CSRF token validation failed: authentication token expired or invalid."
-            )
+            ) from None
 
     if payload:
         session_id = payload.get("session_id")

@@ -1,6 +1,8 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import Image from "next/image";
+import React, { Suspense, useCallback, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -57,9 +59,7 @@ function AchievementDetailContent() {
     }
   }, [badgeId, selectedYear]);
 
-  useEffect(() => {
-    void loadDetail();
-  }, [loadDetail]);
+  usePageLoad(loadDetail);
 
   return (
     <VolunteerShell>
@@ -106,7 +106,10 @@ function AchievementDetailContent() {
           <div className="p-6 sm:p-8 rounded-3xl bg-white border border-[#EFECE6] shadow-xs space-y-6">
             <div className="flex flex-col sm:flex-row items-center gap-6">
               <div className="relative w-32 h-32 shrink-0 flex items-center justify-center rounded-3xl bg-[#FAF8F5] border border-[#EFECE6] p-3">
-                <img
+                <Image
+                  width={160}
+                  height={160}
+                  unoptimized
                   src={resolveBadgeAssetSrc(badge.icon_url)}
                   alt={badge.title}
                   className={`w-full h-full object-contain ${

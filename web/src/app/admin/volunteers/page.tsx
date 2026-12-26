@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, Suspense } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
@@ -149,13 +150,9 @@ function VolunteersContent() {
     }
   }, [activeTab, categoryFilter, searchQuery, sortBy, page]);
 
-  useEffect(() => {
-    void fetchStats();
-  }, [fetchStats]);
+  usePageLoad(fetchStats);
 
-  useEffect(() => {
-    void fetchVolunteers();
-  }, [fetchVolunteers]);
+  usePageLoad(fetchVolunteers);
 
   // Handle Tab Switch
   const handleTabChange = (tab: TabType) => {

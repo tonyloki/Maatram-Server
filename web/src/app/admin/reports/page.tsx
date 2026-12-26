@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageLoad } from "@/lib/use-page-load";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -269,10 +270,8 @@ export default function AdminReportsPage() {
     [activeMeta.endpoint, buildFilterParams]
   );
 
-  useEffect(() => {
-    if (!isAdminReady) return;
-    void fetchReport(1);
-  }, [isAdminReady, fetchReport]);
+  const loadFirstPage = useCallback(() => fetchReport(1), [fetchReport]);
+  usePageLoad(loadFirstPage, isAdminReady);
 
   const pollExportStatus = useCallback(
     async (exportId: string) => {

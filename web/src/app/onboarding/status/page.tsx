@@ -1,6 +1,7 @@
 "use client";
 
-import React, { Suspense, useEffect, useState, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { Suspense, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -15,10 +16,6 @@ import {
   AlertTriangle,
   LogOut,
   ArrowRight,
-  User,
-  GraduationCap,
-  Calendar,
-  Building2,
 } from "lucide-react";
 import { PublicHeader } from "@/components/navigation/public-header";
 import { PublicFooter } from "@/components/navigation/public-footer";
@@ -36,7 +33,6 @@ function ApplicationStatusContent() {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
-  const [applicationData, setApplicationData] = useState<ApplicationDetailResponse | null>(null);
 
   // Status resolution
   const userStatus = user?.status || searchParams.get("status") || "PENDING_APPROVAL";
@@ -58,7 +54,6 @@ function ApplicationStatusContent() {
       const data = await apiClient<ApplicationDetailResponse>("/applications/me", {
         skipCache: true,
       });
-      setApplicationData(data);
       if (data?.reviews && data.reviews.length > 0) {
         const latestReject = data.reviews
           .slice()
@@ -73,9 +68,7 @@ function ApplicationStatusContent() {
     }
   }, [isAuthenticated]);
 
-  useEffect(() => {
-    void loadApplicationDetails();
-  }, [loadApplicationDetails]);
+  usePageLoad(loadApplicationDetails, !authLoading && isRejected);
 
   // Interactive Live Status Refresh
   const handleRefreshStatus = async () => {

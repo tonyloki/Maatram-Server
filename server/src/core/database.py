@@ -64,14 +64,11 @@ AsyncSessionLocal = async_sessionmaker(
 async def get_db() -> AsyncGenerator[AsyncSession]:
     """FastAPI dependency for obtaining an asynchronous database session."""
     async with AsyncSessionLocal() as session:
-        try:
-            yield session
+        yield session
+        # Coalesced readers may never check out a connection. The context manager
+        # closes the session and rolls back any open transaction on exceptions.
+        if session.in_transaction():
             await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
 
 
 async def close_db_connections() -> None:

@@ -39,7 +39,9 @@ async def test_register_student_volunteer_success(client: AsyncClient, async_db:
         "age": 20,
         "gender": "MALE",
         "category": "STUDENT",
+        "availability": "Weekends",
         "student_details": {
+            "skills": ["Mentoring"],
             "college_name": "Anna University",
             "degree": "B.Tech",
             "department": "Computer Science",
@@ -64,6 +66,17 @@ async def test_register_student_volunteer_success(client: AsyncClient, async_db:
     assert data["status"] == "PENDING_VERIFICATION"
     assert data["parental_consent_status"] == "NOT_REQUIRED"
     assert "user_id" in data
+
+    from src.models.volunteers import StudentProfile, VolunteerProfile
+
+    stored = (
+        await async_db.execute(
+            select(VolunteerProfile.availability, StudentProfile.skills)
+            .join(StudentProfile, StudentProfile.volunteer_profile_id == VolunteerProfile.id)
+            .where(VolunteerProfile.user_id == uuid.UUID(data["user_id"]))
+        )
+    ).one()
+    assert tuple(stored) == ("Weekends", ["Mentoring"])
 
     # Verify outbox email jobs were enqueued (verification + registration confirmation)
     stmt = select(CommunicationJob).where(CommunicationJob.recipient == payload["email"].lower())
@@ -775,19 +788,11 @@ async def test_rbac_volunteer_cannot_access_admin_endpoints(
         user_id=user.id, role=user.role, status=user.status, session_id=session.id
     )
 
-    # Let's test a dependency with require_role("ADMIN")
-    from fastapi import Depends
-
-    from src.api.deps import require_role
-    from src.main import app
-
-    @app.get("/api/v1/test/admin-only")
-    async def admin_only_endpoint(admin: User = Depends(require_role("ADMIN", "SUPER_ADMIN"))):
-        return {"status": "ok", "admin_id": str(admin.id)}
+    endpoint = "/api/v1/admin/dashboard"
 
     # Volunteer attempt -> 403 Forbidden
     res = await client.get(
-        "/api/v1/test/admin-only", headers={"Authorization": f"Bearer {access_token}"}
+        endpoint, headers={"Authorization": f"Bearer {access_token}"}
     )
     assert res.status_code == 403
     assert "INSUFFICIENT_PERMISSIONS" in res.text
@@ -821,10 +826,10 @@ async def test_rbac_volunteer_cannot_access_admin_endpoints(
 
     # Admin attempt -> 200 OK
     admin_res = await client.get(
-        "/api/v1/test/admin-only", headers={"Authorization": f"Bearer {admin_token}"}
+        endpoint, headers={"Authorization": f"Bearer {admin_token}"}
     )
     assert admin_res.status_code == 200
-    assert admin_res.json()["status"] == "ok"
+    assert "total_volunteers" in admin_res.json()["volunteers"]
 
 
 # ==========================================

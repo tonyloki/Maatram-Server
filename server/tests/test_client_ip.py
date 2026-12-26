@@ -1,7 +1,7 @@
 """Unit tests for trusted proxy extraction and client IP resolution."""
 
 from unittest.mock import MagicMock
-import pytest
+
 from fastapi import Request
 
 from src.core.config import settings

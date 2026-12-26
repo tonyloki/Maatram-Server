@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_db, require_role, verify_csrf
-from src.core.database import AsyncSessionLocal
+from src.core import database
 from src.core.exceptions import DomainException, ForbiddenException, NotFoundException
 from src.models.reports import ReportExport
 from src.models.users import User
@@ -132,7 +132,7 @@ async def trigger_report_export(
 
     if created:
         db_provider = request.app.dependency_overrides.get(get_db, get_db)
-        session_factory = None if get_db in request.app.dependency_overrides else AsyncSessionLocal
+        session_factory = None if get_db in request.app.dependency_overrides else database.AsyncSessionLocal
         background_tasks.add_task(
             report_export_worker.process_by_id,
             exp.id,
@@ -249,7 +249,7 @@ async def retry_report_export(
     await db.commit()
 
     db_provider = request.app.dependency_overrides.get(get_db, get_db)
-    session_factory = None if get_db in request.app.dependency_overrides else AsyncSessionLocal
+    session_factory = None if get_db in request.app.dependency_overrides else database.AsyncSessionLocal
     background_tasks.add_task(
         report_export_worker.process_by_id,
         exp.id,

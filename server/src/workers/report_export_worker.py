@@ -5,9 +5,9 @@ import contextlib
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import CursorResult, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
@@ -67,8 +67,7 @@ class ReportExportWorker:
                     ReportExport.status == "PENDING",
                     (ReportExport.status == "PROCESSING")
                     & (
-                        (ReportExport.locked_at.is_(None))
-                        | (ReportExport.locked_at < lease_cutoff)
+                        (ReportExport.locked_at.is_(None)) | (ReportExport.locked_at < lease_cutoff)
                     ),
                 )
             )
@@ -116,7 +115,7 @@ class ReportExportWorker:
         )
         res = await db.execute(stmt)
         await db.commit()
-        return (res.rowcount or 0) == 1
+        return (cast(CursorResult[Any], res).rowcount or 0) == 1
 
     async def _heartbeat_loop(
         self,
@@ -167,7 +166,7 @@ class ReportExportWorker:
         )
         res = await db.execute(stmt)
         await db.commit()
-        return (res.rowcount or 0) == 1
+        return (cast(CursorResult[Any], res).rowcount or 0) == 1
 
     async def _publish_failed(
         self,
@@ -193,7 +192,7 @@ class ReportExportWorker:
         )
         res = await db.execute(stmt)
         await db.commit()
-        return (res.rowcount or 0) == 1
+        return (cast(CursorResult[Any], res).rowcount or 0) == 1
 
     async def process_job(
         self,
@@ -344,7 +343,10 @@ class ReportExportWorker:
         )
         res_req = await db.execute(requeue_stmt)
         await db.commit()
-        return int((res_fail.rowcount or 0) + (res_req.rowcount or 0))
+        return int(
+            (cast(CursorResult[Any], res_fail).rowcount or 0)
+            + (cast(CursorResult[Any], res_req).rowcount or 0)
+        )
 
     async def cleanup_expired_artifacts(self, db: AsyncSession) -> int:
         """Purge stored artifact bytes for expired or failed export jobs."""
@@ -362,7 +364,7 @@ class ReportExportWorker:
         )
         res = await db.execute(stmt)
         await db.commit()
-        return int(res.rowcount or 0)
+        return int(cast(CursorResult[Any], res).rowcount or 0)
 
     async def process_by_id(
         self,

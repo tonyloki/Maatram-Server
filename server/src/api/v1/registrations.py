@@ -31,6 +31,10 @@ async def get_my_registrations(
     cycle_year: int | None = Query(
         default=None, ge=2020, le=2100, description="Filter by Asia/Kolkata calendar year"
     ),
+    upcoming_only: bool = Query(
+        default=False,
+        description="Return only active (SUBSCRIBED/SELECTED/WAITLISTED) future-event registrations ordered by start time",
+    ),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> RegistrationListResponse:
@@ -39,6 +43,7 @@ async def get_my_registrations(
         db=db,
         requesting_user_id=current_user.id,
         cycle_year=cycle_year,
+        upcoming_only=upcoming_only,
         page=page,
         page_size=limit,
     )

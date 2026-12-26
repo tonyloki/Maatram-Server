@@ -92,10 +92,13 @@ class Step1BasicDetails extends ConsumerWidget {
                   initialValue:
                       formState.age != null ? formState.age.toString() : '',
                   keyboardType: TextInputType.number,
+                  errorText: formState.errors['age'],
                   onChanged: (val) {
-                    final parsed = int.tryParse(val);
+                    final parsed = int.tryParse(val.trim());
                     if (parsed != null) {
                       notifier.updateBasicDetails(age: parsed);
+                    } else {
+                      notifier.updateBasicDetails(clearAge: true);
                     }
                   },
                 ),

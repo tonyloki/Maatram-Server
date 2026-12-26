@@ -283,7 +283,10 @@ async def test_outbox_worker_state_machine_and_dead_letter(
     # Force fail the email client for testing retries
     original_send = outbox_worker.email_client.send_email
 
+    delivery_transactions: list[bool] = []
+
     async def mock_fail_send(*args: object, **kwargs: object) -> object:
+        delivery_transactions.append(async_db.in_transaction())
         from src.integrations.resend_client import ResendResponse
 
         return ResendResponse(success=False, error="Simulated provider connection timeout")
@@ -294,6 +297,7 @@ async def test_outbox_worker_state_machine_and_dead_letter(
         # Attempt 1: PENDING -> claimed (attempts=1) -> fails -> FAILED
         processed = await outbox_worker.process_batch(async_db, batch_size=10)
         assert processed == 1
+        assert delivery_transactions == [False]
         await async_db.refresh(job)
         assert job.attempts == 1
         assert job.status == "FAILED"
@@ -458,8 +462,11 @@ async def test_outbox_lease_expiry_and_stale_worker_rejection(
     5. System rejects Worker A's update and prevents state overwrites.
     """
     now = datetime.now(UTC)
-    worker_a = OutboxWorker(worker_id="worker_A", lease_timeout_seconds=300)
-    worker_b = OutboxWorker(worker_id="worker_B", lease_timeout_seconds=300)
+    from src.integrations.smtp_client import GmailSMTPClient
+
+    email = GmailSMTPClient(is_mock=True)
+    worker_a = OutboxWorker(worker_id="worker_A", lease_timeout_seconds=300, email_client=email)
+    worker_b = OutboxWorker(worker_id="worker_B", lease_timeout_seconds=300, email_client=email)
 
     job = CommunicationJob(
         id=uuid.uuid4(),

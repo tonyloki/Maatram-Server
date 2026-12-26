@@ -15,8 +15,6 @@ Measures:
 12. Notifications (/api/v1/notifications)
 """
 
-import asyncio
-import json
 import statistics
 import time
 import uuid
@@ -28,17 +26,20 @@ from httpx import AsyncClient
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.conftest import test_engine
-from src.core.security import create_access_token, generate_csrf_token, get_password_hash, hash_token
-from src.models.admin import AuditLog
+from src.core.security import (
+    create_access_token,
+    generate_csrf_token,
+    get_password_hash,
+    hash_token,
+)
 from src.models.applications import VolunteerApplication
-from src.models.attendance import AttendanceRecord
 from src.models.consent import ConsentRecord
 from src.models.events import Event, EventRegistration
 from src.models.gamification import PointTransaction
 from src.models.notifications import Notification
 from src.models.users import EmailVerification, User, UserSession
 from src.models.volunteers import StudentProfile, VolunteerProfile
+from tests.conftest import test_engine
 
 
 class QueryCounter:

@@ -12,13 +12,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pytest
-
-from src.main import app
 from src.scripts.export_openapi import (
     get_deterministic_openapi,
     normalize_openapi_structure,
-    sanitize_openapi_spec,
 )
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent.parent

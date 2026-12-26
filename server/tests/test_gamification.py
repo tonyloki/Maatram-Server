@@ -165,6 +165,7 @@ async def test_volunteer_point_ledger_and_summary_endpoints(
     assert sum_data["total_points"] == "15.50"
     assert sum_data["total_hours"] == "2.75"
     assert sum_data["completed_events_count"] == 1
+    assert 0 <= sum_data["active_badges_unlocked"] <= sum_data["active_badges_total"]
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +336,14 @@ async def test_leaderboard_rankings_and_privacy_consent_masking(
 
     # Rank 3: Anand Kumar (15.00 pts, Alumni)
     assert items[2]["rank"] == 3
+    from src.repositories.gamification_repo import gamification_repository
+
+    for index, profile in enumerate((vol_a, vol_b, vol_d)):
+        rank = await gamification_repository.get_public_rank(async_db, profile.id, 2026)
+        assert rank == items[index]["rank"]
+    assert (
+        await gamification_repository.get_public_rank(async_db, vol_c.id, tx_a.cycle_year) is None
+    )
     assert items[2]["volunteer_name"] == "Anand Kumar"
     assert items[2]["category"] == "ALUMNI"
 
@@ -361,10 +370,32 @@ async def test_leaderboard_rankings_and_privacy_consent_masking(
     admin_items = admin_res.json()["items"]
 
     # In Admin view, Karthik S is displayed with real name and is_anonymous is False
-    karthik_item = next((item for item in admin_items if item["volunteer_name"] == "Karthik S"), None)
+    karthik_item = next(
+        (item for item in admin_items if item["volunteer_name"] == "Karthik S"), None
+    )
     assert karthik_item is not None, "Admin must see Karthik S's real name"
     assert karthik_item["is_anonymous"] is False
     assert karthik_item["volunteer_profile_id"] is not None
+
+    # Ties must agree with the visible list even with a higher hidden score.
+    async_db.add(
+        PointTransaction(
+            volunteer_profile_id=vol_b.id,
+            event_points=Decimal("5.00"),
+            hour_points=Decimal("0.00"),
+            total_points=Decimal("5.00"),
+            hours_credited=Decimal("0.00"),
+            transaction_type="MANUAL_ADJUSTMENT",
+            cycle_year=2026,
+            reason="Tie regression",
+        )
+    )
+    await async_db.flush()
+    tied, _ = await gamification_repository.get_leaderboard_rankings(async_db, None, 2026)
+    for row in tied[:2]:
+        profile = vol_b if row["is_anonymous"] else vol_a
+        summary = await gamification_service.get_summary_by_profile_id(async_db, profile.id, 2026)
+        assert summary.rank == row["rank"]
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ class StudentDetailsSchema(BaseModel):
     degree: str = Field(..., min_length=2, max_length=100)
     department: str = Field(..., min_length=2, max_length=100)
     batch_year: int = Field(..., ge=1990, le=2100)
+    skills: list[str] = Field(default_factory=list, max_length=50)
     current_year: int = Field(..., ge=1, le=5)
     maatram_reg_number: str = Field(..., min_length=2, max_length=50)
 
@@ -73,6 +74,7 @@ class RegisterRequest(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     mobile_number: str = Field(..., min_length=8, max_length=20)
+    availability: str | None = Field(default=None, min_length=1, max_length=80)
     age: int = Field(..., gt=0, le=120)
     gender: Literal["MALE", "FEMALE", "OTHER", "PREFER_NOT_TO_SAY"]
     category: Literal["STUDENT", "ALUMNI", "CORPORATE"]

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { format } from "date-fns";
@@ -66,9 +67,7 @@ export default function VolunteerActivityPage() {
     }
   }, [selectedYear]);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
+  usePageLoad(loadData);
 
   const upcomingRegistrations = registrations.filter((r) => {
     if (["WITHDRAWN", "DECLINED"].includes(r.status)) return false;

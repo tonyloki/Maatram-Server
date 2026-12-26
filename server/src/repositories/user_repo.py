@@ -1,10 +1,12 @@
 """User, session, and profile persistence repository."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from src.models.consent import ConsentRecord
 from src.models.users import User, UserSession
@@ -14,6 +16,16 @@ from src.models.volunteers import (
     StudentProfile,
     VolunteerProfile,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogueSession:
+    user_id: uuid.UUID
+    expires_at: datetime
+    is_revoked: bool
+    role: str
+    status: str
+    is_active: bool
 
 
 class UserRepository:
@@ -100,11 +112,33 @@ class UserRepository:
         await db.flush()
         return session
 
+    async def catalogue_sessions(
+        self, db: AsyncSession, ids: set[uuid.UUID]
+    ) -> dict[uuid.UUID, CatalogueSession]:
+        rows = await db.execute(
+            select(
+                UserSession.id,
+                UserSession.user_id,
+                UserSession.expires_at,
+                UserSession.is_revoked,
+                User.role,
+                User.status,
+                User.is_active,
+            )
+            .join(User, User.id == UserSession.user_id)
+            .where(UserSession.id.in_(ids))
+        )
+        return {row[0]: CatalogueSession(*row[1:]) for row in rows}
+
     async def get_session_by_id(
         self, db: AsyncSession, session_id: uuid.UUID
     ) -> UserSession | None:
         """Retrieve user session by primary key."""
-        stmt = select(UserSession).where(UserSession.id == session_id)
+        stmt = (
+            select(UserSession)
+            .options(joinedload(UserSession.user))
+            .where(UserSession.id == session_id)
+        )
         result = await db.execute(stmt)
         return result.scalar_one_or_none()
 

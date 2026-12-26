@@ -1,12 +1,13 @@
 "use client";
 
+import { usePageLoad } from "@/lib/use-page-load";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
+import { VolunteerProfileContext } from "@/components/navigation/volunteer-shell";
 import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
 import { useYearFilter } from "@/lib/year-filter-context";
 import {
-  VolunteerProfileResponse,
   GamificationSummaryResponse,
   RegistrationListResponse,
   RegistrationResponse,
@@ -23,7 +24,7 @@ import { ProgressDonutCard } from "@/components/volunteer/dashboard/progress-don
 export default function VolunteerDashboardPage() {
   const { user } = useAuth();
   const { selectedYear } = useYearFilter();
-  const [profile, setProfile] = useState<VolunteerProfileResponse | null>(null);
+  const profile = React.useContext(VolunteerProfileContext);
   const [summary, setSummary] = useState<GamificationSummaryResponse | null>(null);
   const [upcomingRegs, setUpcomingRegs] = useState<RegistrationResponse[]>([]);
   const [recommendedEvents, setRecommendedEvents] = useState<EventItem[]>([]);
@@ -44,21 +45,12 @@ export default function VolunteerDashboardPage() {
     setSummaryLoading(true);
     setRegsLoading(true);
     setEventsLoading(true);
+    setSummary(null);
+    setUpcomingRegs([]);
     setError(null);
     setEventsError(null);
 
     // Independent parallel fetches with stale-response & AbortController protection
-    const profilePromise = apiClient<VolunteerProfileResponse>("/volunteers/me", {
-      signal: controller.signal,
-    })
-      .then((data) => {
-        if (seq === requestSeqRef.current) setProfile(data);
-      })
-      .catch((err: unknown) => {
-        if (seq !== requestSeqRef.current || controller.signal.aborted) return;
-        setError((prev) => prev || (err instanceof Error ? err.message : "Failed to load profile."));
-      });
-
     const summaryPromise = apiClient<GamificationSummaryResponse>("/gamification/summary", {
       params: { cycle_year: selectedYear },
       signal: controller.signal,
@@ -75,7 +67,7 @@ export default function VolunteerDashboardPage() {
       });
 
     const regsPromise = apiClient<RegistrationListResponse>("/registrations/me", {
-      params: { limit: 5, cycle_year: selectedYear },
+      params: { limit: 5, cycle_year: selectedYear, upcoming_only: true },
       signal: controller.signal,
     })
       .then((data) => {
@@ -90,7 +82,7 @@ export default function VolunteerDashboardPage() {
       });
 
     const eventsPromise = apiClient<EventListResponse>("/events", {
-      params: { limit: 2, cycle_year: selectedYear },
+      params: { limit: 2, cycle_year: selectedYear, upcoming_only: true },
       signal: controller.signal,
     })
       .then((data) => {
@@ -107,11 +99,11 @@ export default function VolunteerDashboardPage() {
         if (seq === requestSeqRef.current) setEventsLoading(false);
       });
 
-    await Promise.allSettled([profilePromise, summaryPromise, regsPromise, eventsPromise]);
+    await Promise.allSettled([summaryPromise, regsPromise, eventsPromise]);
   }, [selectedYear]);
 
+  usePageLoad(loadDashboardData);
   useEffect(() => {
-    void loadDashboardData();
     return () => {
       abortControllerRef.current?.abort();
     };
@@ -132,7 +124,7 @@ export default function VolunteerDashboardPage() {
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-between shadow-2xs">
           <div className="flex items-center gap-2.5 text-xs sm:text-sm">
             <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>Some metrics could not be loaded in real time. Showing cached or offline view.</span>
+            <span>Some dashboard information could not be loaded.</span>
           </div>
           <button
             onClick={() => void loadDashboardData()}
@@ -149,10 +141,13 @@ export default function VolunteerDashboardPage() {
         displayName={firstName}
         category={volunteerCategory}
         status={userStatus}
+        nextRegistration={upcomingRegs[0]}
       />
 
       {/* 2. Your Contribution at a Glance (4-Metric KPI Row) */}
-      <ContributionKpiRow summary={summary} isLoading={summaryLoading} />
+      {(summaryLoading || summary) && (
+        <ContributionKpiRow summary={summary} isLoading={summaryLoading} />
+      )}
 
       {/* 3. Asymmetric Lower Grid: Left 2/3 (Participation & Opportunities), Right 1/3 (Guide & Progress) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:gap-6 items-start">
@@ -164,7 +159,7 @@ export default function VolunteerDashboardPage() {
             isLoading={regsLoading}
           />
 
-          {/* B. Recently Viewed / Recommended Opportunities */}
+          {/* B. Upcoming Opportunities */}
           <RecommendedEventsSection
             events={recommendedEvents}
             isLoading={eventsLoading}
@@ -176,13 +171,10 @@ export default function VolunteerDashboardPage() {
         {/* Right 1-Column Span */}
         <div className="lg:col-span-1 space-y-5">
           {/* A. Volunteering Guide */}
-          <VolunteeringGuideCard />
+          {summary?.completed_events_count === 0 && <VolunteeringGuideCard />}
 
           {/* B. Your Progress Donut Card */}
-          <ProgressDonutCard
-            displayName={firstName}
-            summary={summary}
-          />
+          {summary && <ProgressDonutCard summary={summary} />}
         </div>
       </div>
     </div>

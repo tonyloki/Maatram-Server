@@ -60,7 +60,7 @@ class MockGamificationRepository extends GamificationRepository {
   }
 
   @override
-  Future<VolunteerAchievementsModel> getAchievements() async {
+  Future<VolunteerAchievementsModel> getAchievements({int? cycleYear, String? category}) async {
     return VolunteerAchievementsModel(
       items: [
         AchievementModel(
@@ -180,8 +180,16 @@ void main() {
       expect(find.text('Achievements'), findsOneWidget);
       expect(find.text('First Step'), findsOneWidget);
       expect(find.text('100 Club'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Master Mentor'), 300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Master Mentor'), findsOneWidget);
-      expect(find.text('Locked'), findsOneWidget);
+      expect(find.text('0 / 50 Count'), findsOneWidget);
+      await tester.tap(find.text('Master Mentor'));
+      await tester.pumpAndSettle();
+      expect(find.text('Locked Milestone'), findsOneWidget);
     });
 
     testWidgets(

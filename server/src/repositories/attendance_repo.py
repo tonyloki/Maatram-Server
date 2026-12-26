@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,11 +10,28 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from src.models.attendance import AttendanceCorrection, AttendanceRecord
 from src.models.events import EventRegistration
+from src.models.gamification import PointTransaction
 from src.models.volunteers import VolunteerProfile
 
 
 class AttendanceRepository:
     """Database persistence abstraction for volunteer attendance logs and administrative corrections."""
+
+    async def points_by_event(
+        self, db: AsyncSession, profile_id: uuid.UUID, event_ids: set[uuid.UUID]
+    ) -> dict[uuid.UUID, Decimal]:
+        """Sum the full ledger including corrections for this volunteer's visible events."""
+        if not event_ids:
+            return {}
+        rows = await db.execute(
+            select(PointTransaction.event_id, func.sum(PointTransaction.total_points))
+            .where(
+                PointTransaction.volunteer_profile_id == profile_id,
+                PointTransaction.event_id.in_(event_ids),
+            )
+            .group_by(PointTransaction.event_id)
+        )
+        return {eid: amount for eid, amount in rows if eid is not None}
 
     async def create_record(
         self,

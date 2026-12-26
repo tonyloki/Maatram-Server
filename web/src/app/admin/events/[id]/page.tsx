@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, use } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import Image from "next/image";
+import React, { useState, useCallback, use } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -100,9 +102,7 @@ export default function AdminEventDetailPage({ params }: PageProps) {
     }
   }, [id, activeTab]);
 
-  useEffect(() => {
-    void fetchEventData();
-  }, [fetchEventData]);
+  usePageLoad(fetchEventData);
 
   // Tab filtering
   const subscribedList = registrations.filter(
@@ -671,7 +671,10 @@ export default function AdminEventDetailPage({ params }: PageProps) {
                         <td className="py-3 px-3 text-center">
                           <div className="w-9 h-9 rounded-full bg-[#FFF3D6] text-amber-900 font-bold flex items-center justify-center mx-auto text-xs border border-amber-200/80 shadow-2xs overflow-hidden">
                             {vol?.avatar_url ? (
-                              <img
+                              <Image
+                                width={160}
+                                height={160}
+                                unoptimized
                                 src={vol.avatar_url}
                                 alt={fullName}
                                 className="w-full h-full object-cover"

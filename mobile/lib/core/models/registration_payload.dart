@@ -6,6 +6,7 @@ class RegistrationPayload {
   final String firstName;
   final String lastName;
   final String mobileNumber;
+  final String? availability;
   final int age;
   final String gender; // MALE, FEMALE, OTHER, PREFER_NOT_TO_SAY
   final String category; // STUDENT, ALUMNI, CORPORATE
@@ -36,6 +37,7 @@ class RegistrationPayload {
     required this.firstName,
     required this.lastName,
     required this.mobileNumber,
+    this.availability,
     required this.age,
     required this.gender,
     required this.category,
@@ -62,6 +64,8 @@ class RegistrationPayload {
       'first_name': firstName.trim(),
       'last_name': lastName.trim(),
       'mobile_number': mobileNumber.trim(),
+      if (availability != null && availability!.trim().isNotEmpty)
+        'availability': availability!.trim(),
       'age': age,
       'gender': gender,
       'category': category,

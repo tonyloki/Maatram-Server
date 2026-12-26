@@ -67,7 +67,7 @@ class CaptureMockEventsRepo extends EventsRepository {
 
   @override
   Future<List<EventModel>> getEvents(
-      {String? category, String? search, int page = 1, int limit = 20}) async {
+      {String? category, String? search, int? cycleYear, int page = 1, int limit = 20}) async {
     return [
       EventModel(
         id: 'evt-1',
@@ -121,7 +121,7 @@ class CaptureMockEventsRepo extends EventsRepository {
   }
 
   @override
-  Future<List<EventRegistrationModel>> getMyRegistrations() async {
+  Future<List<EventRegistrationModel>> getMyRegistrations({int? cycleYear}) async {
     return const [
       EventRegistrationModel(
         id: 'reg-1',
@@ -151,9 +151,13 @@ class CaptureMockLeaderboardRepo extends LeaderboardRepository {
   CaptureMockLeaderboardRepo() : super(apiClient: ApiClient());
 
   @override
-  Future<List<LeaderboardItemModel>> getLeaderboard(
-      {String category = 'overall'}) async {
-    return const [
+  Future<LeaderboardPageModel> getLeaderboard({
+    String category = 'overall',
+    int? cycleYear,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    const items = <LeaderboardItemModel>[
       LeaderboardItemModel(
           rank: 1,
           volunteerName: 'Priya S.',
@@ -171,6 +175,15 @@ class CaptureMockLeaderboardRepo extends LeaderboardRepository {
       LeaderboardItemModel(
           rank: 5, volunteerName: 'Divya S.', category: 'STUDENT', points: 860),
     ];
+    return LeaderboardPageModel(
+      cycleYear: cycleYear ?? 2026,
+      category: category,
+      items: items,
+      total: items.length,
+      page: page,
+      pageSize: pageSize,
+      totalPages: 1,
+    );
   }
 }
 
@@ -278,7 +291,7 @@ class CaptureMockGamificationRepo extends GamificationRepository {
   }
 
   @override
-  Future<VolunteerAchievementsModel?> getAchievements() async {
+  Future<VolunteerAchievementsModel?> getAchievements({int? cycleYear, String? category}) async {
     return const VolunteerAchievementsModel(
       items: [
         AchievementModel(

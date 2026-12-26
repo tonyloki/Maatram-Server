@@ -88,8 +88,7 @@ class EventPhotoCreate(BaseModel):
     caption: str | None = Field(default=None, max_length=255)
     is_featured: bool = False
     tagged_volunteer_ids: list[uuid.UUID] = Field(
-        default_factory=list,
-        description="Volunteer profiles to tag; requires affirmative media_usage consent",
+        description="All depicted volunteer profile IDs. Send [] only if no volunteer appears.",
     )
 
 

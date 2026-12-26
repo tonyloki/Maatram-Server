@@ -407,6 +407,10 @@ async def test_api_year_filtering_security_and_admin_revocation(
     vol_token = await _login(client, vol_user.email)
     admin_token = await _login(client, admin.email)
 
+    # Direct ledger inserts bypass the event-completion service's award trigger.
+    await achievement_engine.evaluate_volunteer(async_db, vp.id, trigger_source="EVENT_COMPLETION")
+    await async_db.commit()
+
     # Volunteer fetches achievements filtered by cycle_year=2026
     res = await client.get(
         "/api/v1/gamification/achievements/me?cycle_year=2026",
@@ -655,7 +659,9 @@ async def test_api_security_and_deactivation_preserves_existing_awards(
     vol_token = await _login(client, vol_user.email)
     admin_token = await _login(client, admin.email)
 
-    # Trigger First Spark award for volunteer
+    # Direct profile seeding bypasses the approval service. GET only reads awards.
+    await achievement_engine.evaluate_volunteer(async_db, vp.id, trigger_source="APPLICATION_APPROVED")
+    await async_db.commit()
     me_res = await client.get(
         "/api/v1/gamification/achievements/me",
         headers={"Authorization": f"Bearer {vol_token}"},

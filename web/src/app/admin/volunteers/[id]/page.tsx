@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import Image from "next/image";
+import React, { useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -90,9 +92,7 @@ export default function AdminVolunteerProfileViewPage() {
     }
   }, [id]);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
+  usePageLoad(loadData);
 
   if (isLoading) {
     return (
@@ -180,7 +180,10 @@ export default function AdminVolunteerProfileViewPage() {
             <div className="relative w-28 h-28 mx-auto mt-2 mb-3">
               <div className="w-28 h-28 rounded-full overflow-hidden ring-4 ring-white shadow-md relative bg-[#FFF8E7] flex items-center justify-center text-amber-900 text-3xl font-extrabold border border-amber-200">
                 {vol.avatar_url ? (
-                  <img
+                  <Image
+                    width={160}
+                    height={160}
+                    unoptimized
                     src={vol.avatar_url}
                     alt={fullName}
                     className="w-full h-full object-cover"

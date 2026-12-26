@@ -1,11 +1,12 @@
 """Unit tests for pagination parameters and query bounds governance."""
 
 import uuid
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.security import create_access_token, get_password_hash
+from src.core.security import get_password_hash
 from src.models.users import User
 from src.schemas.common import PaginationParams
 

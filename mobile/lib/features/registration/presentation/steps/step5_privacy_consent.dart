@@ -57,50 +57,65 @@ class Step5PrivacyConsent extends ConsumerWidget {
             child: Column(
               children: [
                 _buildToggleRow(
-                  'Show my name on leaderboard',
+                  'Include me in the leaderboard',
                   formState.leaderboardVisible,
                   (val) => notifier.updateConsent(leaderboardVisible: val),
                 ),
                 _buildDivider(),
                 _buildToggleRow(
-                  'Show my profile in volunteer directory',
+                  'Show my name on the leaderboard',
                   formState.nameVisible,
                   (val) => notifier.updateConsent(nameVisible: val),
                 ),
                 _buildDivider(),
                 _buildToggleRow(
-                  'Allow my activity to be shared',
+                  'Allow my activity to be shared on LinkedIn',
                   formState.linkedinContent,
                   (val) => notifier.updateConsent(linkedinContent: val),
                 ),
                 _buildDivider(),
                 _buildToggleRow(
-                  'Receive event notifications',
+                  'Receive thank-you emails',
                   formState.thankYouEmails,
                   (val) => notifier.updateConsent(thankYouEmails: val),
                 ),
                 _buildDivider(),
                 _buildToggleRow(
-                  'Receive impact stories',
+                  'Allow coordinators to access my contact details',
                   formState.contactAvailable,
                   (val) => notifier.updateConsent(contactAvailable: val),
                 ),
                 _buildDivider(),
                 _buildToggleRow(
-                  'Research & analytics (anonymous)',
-                  true,
-                  (_) {},
+                  'Allow Maatram to use photos of me',
+                  formState.mediaUsage,
+                  (val) => notifier.updateConsent(mediaUsage: val),
                 ),
               ],
             ),
           ),
+          Material(
+            type: MaterialType.transparency,
+            child: CheckboxListTile(
+              value: formState.termsAccepted,
+              onChanged: (value) =>
+                  notifier.updateConsent(termsAccepted: value ?? false),
+              title:
+                  const Text('I agree to the Maatram Terms and Privacy Policy'),
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+          ),
+          if (formState.errors['termsAccepted'] != null)
+            Text(formState.errors['termsAccepted']!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
           const SizedBox(height: 24),
         ],
       ),
     );
   }
 
-  Widget _buildToggleRow(String label, bool value, ValueChanged<bool> onChanged) {
+  Widget _buildToggleRow(
+      String label, bool value, ValueChanged<bool> onChanged) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(

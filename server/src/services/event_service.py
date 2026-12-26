@@ -1,7 +1,8 @@
 """Event Management domain service."""
 
+import asyncio
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -17,6 +18,7 @@ from src.models.admin import AuditLog
 from src.models.events import Event, EventRegistration, RegistrationHistory
 from src.models.users import User
 from src.repositories.event_repo import event_repository
+from src.repositories.user_repo import CatalogueSession
 from src.schemas.event import (
     EventCreateRequest,
     EventDuplicateRequest,
@@ -154,10 +156,13 @@ class EventService:
         counts = await event_repository.get_registration_counts(db, event.id)
         return self._build_event_response(event, counts)
 
+    def __init__(self) -> None:
+        self._catalog_reads: dict[tuple[object, ...], asyncio.Future[EventListResponse | None]] = {}
+
     async def list_events(
         self,
         db: AsyncSession,
-        current_user: User,
+        current_user: User | CatalogueSession,
         status: str | None = None,
         category: str | None = None,
         mode: str | None = None,
@@ -167,10 +172,32 @@ class EventService:
         cycle_year: int | None = None,
         page: int = 1,
         page_size: int = 20,
+        upcoming_only: bool = False,
+        latest_first: bool = False,
     ) -> EventListResponse:
         """List events with role-governed visibility and multi-field filters."""
+        if any(value is not None and value.tzinfo is None for value in (from_date, to_date)):
+            raise DomainException(
+                "Date filters require a timezone.", status_code=422, code="INVALID_TIMEZONE"
+            )
+        cacheable = not (upcoming_only or from_date or to_date or search)
+        filters = (
+            category,
+            mode,
+            from_date,
+            to_date,
+            search,
+            page,
+            page_size,
+            latest_first,
+            cycle_year,
+            upcoming_only,
+        )
+        if upcoming_only:
+            now = datetime.now(UTC)
+            from_date = max(from_date, now) if from_date else now
         if cycle_year is not None:
-            from datetime import UTC, timedelta
+            from datetime import timedelta
 
             from src.services.achievement_engine import _get_tz
 
@@ -183,18 +210,71 @@ class EventService:
             to_date = min(to_date, yr_end) if to_date else yr_end
 
         is_admin = current_user.role in ("ADMIN", "SUPER_ADMIN")
-        cache_key = (
-            f"events:pub:{status or 'all'}:{category or 'all'}:{mode or 'all'}:"
-            f"{cycle_year or 'all'}:{page}:{page_size}:{search or 'none'}"
-        )
-        if not is_admin:
+        cache_key = f"events:pub:{filters!r}"
+        cacheable = cacheable and not is_admin
+        if cacheable:
             cached_result = await cache.get(cache_key)
-            if cached_result is not None:
-                return cached_result  # type: ignore[no-any-return]
+            if isinstance(cached_result, EventListResponse):
+                return cached_result
 
+        async def read_page() -> EventListResponse:
+            return await self._read_event_page(
+                db,
+                is_admin,
+                status,
+                category,
+                mode,
+                from_date,
+                to_date,
+                search,
+                page,
+                page_size,
+                latest_first,
+            )
+
+        if is_admin:
+            return await read_page()
+
+        # Only public catalogue DTOs are shared, after independent session checks.
+        # Keep the producer in its request task so its DB session cannot outlive it.
+        loop = asyncio.get_running_loop()
+        key = (loop, db.bind, *filters)
+        while (pending := self._catalog_reads.get(key)) is not None:
+            result = await asyncio.shield(pending)
+            if result is not None:
+                return result
+
+        future: asyncio.Future[EventListResponse | None] = loop.create_future()
+        self._catalog_reads[key] = future
+        try:
+            response = await read_page()
+            if cacheable:
+                await cache.set(cache_key, response, ttl_seconds=30.0)
+            future.set_result(response)
+            return response
+        finally:
+            self._catalog_reads.pop(key, None)
+            if not future.done():
+                future.set_result(None)
+
+    async def _read_event_page(
+        self,
+        db: AsyncSession,
+        is_admin: bool,
+        status: str | None,
+        category: str | None,
+        mode: str | None,
+        from_date: datetime | None,
+        to_date: datetime | None,
+        search: str | None,
+        page: int,
+        page_size: int,
+        latest_first: bool,
+    ) -> EventListResponse:
         skip = (page - 1) * page_size
 
-        events, total = await event_repository.list_events(
+        events, total, batch_counts = await event_repository.list_events(
+            latest_first=latest_first,
             db=db,
             status=status,
             category=category,
@@ -208,9 +288,6 @@ class EventService:
             published_only=not is_admin,
         )
 
-        event_ids = [ev.id for ev in events]
-        batch_counts = await event_repository.get_batch_registration_counts(db, event_ids)
-
         items: list[EventListItem] = []
         for ev in events:
             counts = batch_counts.get(ev.id, {"registered": 0, "selected": 0, "waitlisted": 0})
@@ -223,6 +300,7 @@ class EventService:
                 EventListItem(
                     id=ev.id,
                     title=ev.title,
+                    description=ev.description,
                     category=ev.category,
                     mode=ev.mode,
                     location=ev.location,
@@ -248,8 +326,6 @@ class EventService:
             page_size=page_size,
             total_pages=total_pages,
         )
-        if not is_admin:
-            await cache.set(cache_key, response, ttl_seconds=30.0)
         return response
 
     async def update_event(

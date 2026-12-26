@@ -10,7 +10,6 @@ Usage:
 
 import copy
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,7 +19,7 @@ SERVER_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 
-from src.main import app
+from src.main import app  # noqa: E402
 
 
 def normalize_openapi_structure(item: Any, parent_key: str | None = None) -> Any:
@@ -96,7 +95,10 @@ def get_deterministic_openapi() -> dict[str, Any]:
     """Generate the authoritative, normalized, and sanitized OpenAPI dictionary from FastAPI."""
     raw_spec = app.openapi()
     sanitized = sanitize_openapi_spec(raw_spec)
-    return normalize_openapi_structure(sanitized)
+    normalized = normalize_openapi_structure(sanitized)
+    if not isinstance(normalized, dict):
+        raise TypeError("Expected an OpenAPI object")
+    return normalized
 
 
 def export_openapi_to_file(output_path: Path | str | None = None) -> Path:

@@ -44,6 +44,7 @@ class StudentProfileUpdate(BaseModel):
 
 
 class StudentProfileResponse(StudentProfileBase):
+    skills: list[str] = Field(default_factory=list)
     id: uuid.UUID
     volunteer_profile_id: uuid.UUID
     created_at: datetime
@@ -164,6 +165,7 @@ class VolunteerProfileResponse(BaseModel):
     parental_consent_verified: bool = False
     parental_consent_status: str
     parental_consent_notes: str | None = None
+    availability: str | None = None
     student_profile: StudentProfileResponse | None = None
     alumni_profile: AlumniProfileResponse | None = None
     corporate_profile: CorporateProfileResponse | None = None

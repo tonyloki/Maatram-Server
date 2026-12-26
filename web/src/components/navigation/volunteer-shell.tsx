@@ -21,6 +21,8 @@ import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
 import { UnreadCountResponse, VolunteerProfileResponse } from "@/types";
 
+export const VolunteerProfileContext = React.createContext<VolunteerProfileResponse | null>(null);
+
 export function VolunteerShell({
   children,
 }: {
@@ -78,7 +80,7 @@ export function VolunteerShell({
     return () => {
       isMounted = false;
     };
-  }, [isAuthenticated, pathname]);
+  }, [isAuthenticated, pathname, user?.id]);
 
   if (isLoading) {
     return (
@@ -293,7 +295,11 @@ export function VolunteerShell({
         )}
 
         {/* Page Inner Container matching Reference proportions */}
-        <main id="main-content" tabIndex={-1} className="flex-1 p-4 sm:p-5 lg:p-6 w-full max-w-[1260px] mx-auto focus:outline-none">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 p-4 sm:p-5 lg:p-6 w-full max-w-[1260px] mx-auto focus:outline-none">
+          <VolunteerProfileContext.Provider value={profile?.user_id === user?.id ? profile : null}>
+            {children}
+          </VolunteerProfileContext.Provider>
+        </main>
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import Image from "next/image";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Award,
   CalendarCheck,
@@ -231,13 +233,9 @@ export default function AdminAchievementsPage() {
     }
   }, [awardsPage, selectedBadgeFilter, statusFilter, searchQuery]);
 
-  useEffect(() => {
-    void loadCoreData();
-  }, [loadCoreData]);
+  usePageLoad(loadCoreData);
 
-  useEffect(() => {
-    void loadAwards();
-  }, [loadAwards]);
+  usePageLoad(loadAwards);
 
   const handleToggleBadgeActive = async (badge: AdminAchievementCatalogueItem) => {
     setFeedback(null);
@@ -577,7 +575,10 @@ export default function AdminAchievementsPage() {
               }`}
             >
               <div className="flex items-start gap-4">
-                <img
+                <Image
+                  width={160}
+                  height={160}
+                  unoptimized
                   src={resolveBadgeAssetSrc(badge.icon_url)}
                   alt={badge.title}
                   className={`w-16 h-16 object-contain shrink-0 ${
@@ -820,7 +821,10 @@ export default function AdminAchievementsPage() {
           <div className="bg-white rounded-3xl border border-[#EFECE6] max-w-lg w-full p-6 space-y-4 shadow-xl">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-4">
-                <img
+                <Image
+                  width={160}
+                  height={160}
+                  unoptimized
                   src={resolveBadgeAssetSrc(inspectedBadge.icon_url)}
                   alt={inspectedBadge.title}
                   className="w-16 h-16 object-contain"

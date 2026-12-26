@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Award, Sparkles, X, ArrowRight } from "lucide-react";
@@ -154,7 +155,10 @@ export function BadgeUnlockPopup({
 
         <div className="relative mx-auto w-32 h-32 rounded-3xl bg-white border border-[#EFECE6] shadow-md flex items-center justify-center p-3">
           <div className="absolute inset-0 rounded-3xl bg-[#F5B817]/15 blur-xl -z-10" />
-          <img
+          <Image
+            width={160}
+            height={160}
+            unoptimized
             src={resolveBadgeAssetSrc(current.badge?.icon_url)}
             alt={title}
             className="w-full h-full object-contain"

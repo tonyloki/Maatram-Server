@@ -71,39 +71,39 @@ class RegistrationFormState {
     this.lastName = '',
     this.email = '',
     this.mobileNumber = '+91',
-    this.age = 20,
+    this.age,
     this.gender = 'PREFER_NOT_TO_SAY',
     this.category = 'STUDENT',
     this.studentCollegeName = '',
-    this.studentDegree = 'B.E / B.Tech',
-    this.studentDepartment = 'Computer Science',
+    this.studentDegree = '',
+    this.studentDepartment = '',
     this.studentBatchYear = 2024,
-    this.studentCurrentYear = 3,
+    this.studentCurrentYear = 1,
     this.studentMaatramRegNo = '',
     this.alumniCollegeName = '',
     this.alumniDegree = '',
     this.alumniDepartment = '',
-    this.alumniBatchYear = 2020,
+    this.alumniBatchYear = 0,
     this.alumniGraduationYear = 2024,
     this.alumniOrganisation = '',
     this.alumniJobRole = '',
-    this.alumniYearsOfExp = 1.0,
-    this.alumniLocation = 'Chennai',
+    this.alumniYearsOfExp = 0.0,
+    this.alumniLocation = '',
     this.alumniSkills = const [],
     this.corporateOrganisation = '',
     this.corporateDesignation = '',
-    this.corporateYearsOfExp = 3.0,
-    this.corporateLocation = 'Chennai',
+    this.corporateYearsOfExp = 0.0,
+    this.corporateLocation = '',
     this.corporateSkills = const [],
-    this.selectedSkills = const ['Mentoring', 'School Visits'],
-    this.availability = 'Weekends',
+    this.selectedSkills = const [],
+    this.availability = '',
     this.leaderboardVisible = false,
     this.nameVisible = false,
     this.thankYouEmails = false,
     this.linkedinContent = false,
     this.contactAvailable = false,
     this.mediaUsage = false,
-    this.termsAccepted = true,
+    this.termsAccepted = false,
     this.password = '',
     this.confirmPassword = '',
     this.errors = const {},
@@ -118,6 +118,7 @@ class RegistrationFormState {
     String? email,
     String? mobileNumber,
     int? age,
+    bool clearAge = false,
     String? gender,
     String? category,
     String? studentCollegeName,
@@ -162,7 +163,7 @@ class RegistrationFormState {
       lastName: lastName ?? this.lastName,
       email: email ?? this.email,
       mobileNumber: mobileNumber ?? this.mobileNumber,
-      age: age ?? this.age,
+      age: clearAge ? null : (age ?? this.age),
       gender: gender ?? this.gender,
       category: category ?? this.category,
       studentCollegeName: studentCollegeName ?? this.studentCollegeName,
@@ -212,50 +213,44 @@ class RegistrationFormState {
 
     if (category == 'STUDENT') {
       studentDetails = {
+        'skills': selectedSkills,
         'college_name': studentCollegeName.trim(),
         'degree': studentDegree.trim(),
         'department': studentDepartment.trim(),
         'batch_year': studentBatchYear,
         'current_year': studentCurrentYear,
-        'maatram_reg_number': studentMaatramRegNo.trim().isNotEmpty
-            ? studentMaatramRegNo.trim()
-            : 'MAT-${studentBatchYear.toString().substring(2)}-${studentCurrentYear}01',
+        'maatram_reg_number': studentMaatramRegNo.trim(),
       };
     } else if (category == 'ALUMNI') {
+      final resolvedSkills =
+          selectedSkills.isNotEmpty ? selectedSkills : alumniSkills;
       alumniDetails = {
-        'college_name': alumniCollegeName.trim().isNotEmpty
-            ? alumniCollegeName.trim()
-            : 'College of Engineering Guindy',
-        'degree': alumniDegree.trim().isNotEmpty ? alumniDegree.trim() : 'B.E',
-        'department': alumniDepartment.trim().isNotEmpty
-            ? alumniDepartment.trim()
-            : 'ECE',
+        'college_name': alumniCollegeName.trim(),
+        'degree': alumniDegree.trim(),
+        'department': alumniDepartment.trim(),
         'batch_year': alumniBatchYear,
         'graduation_year': alumniGraduationYear,
-        'organisation': alumniOrganisation.trim().isNotEmpty
-            ? alumniOrganisation.trim()
-            : 'Maatram Alumnus',
-        'job_role': alumniJobRole.trim().isNotEmpty
-            ? alumniJobRole.trim()
-            : 'Software Engineer',
+        'organisation': alumniOrganisation.trim(),
+        'job_role': alumniJobRole.trim(),
         'years_of_experience': alumniYearsOfExp,
-        'location': alumniLocation.trim().isNotEmpty
-            ? alumniLocation.trim()
-            : 'Chennai',
-        'skills': alumniSkills.isNotEmpty
-            ? alumniSkills
-            : ['Mentorship', 'Career Guidance'],
+        'location': alumniLocation.trim(),
+        'skills': resolvedSkills,
       };
     } else if (category == 'CORPORATE') {
+      final resolvedSkills =
+          selectedSkills.isNotEmpty ? selectedSkills : corporateSkills;
       corporateDetails = {
         'organisation': corporateOrganisation.trim(),
         'designation': corporateDesignation.trim(),
         'years_of_experience': corporateYearsOfExp,
         'location': corporateLocation.trim(),
-        'skills': corporateSkills.isNotEmpty
-            ? corporateSkills
-            : ['Mock Interviews', 'Panel Review'],
+        'skills': resolvedSkills,
       };
+    }
+
+    if (age == null || age! < 1 || age! > 120) {
+      throw StateError(
+          'Volunteer age must be explicitly entered (1-120) before submission.');
     }
 
     return RegistrationPayload(
@@ -264,7 +259,8 @@ class RegistrationFormState {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       mobileNumber: mobileNumber.trim(),
-      age: age ?? 21,
+      availability: availability,
+      age: age!,
       gender: gender,
       category: category,
       studentDetails: studentDetails,
@@ -307,6 +303,7 @@ class RegistrationNotifier extends StateNotifier<RegistrationFormState> {
     String? email,
     String? mobileNumber,
     int? age,
+    bool clearAge = false,
     String? gender,
   }) {
     state = state.copyWith(
@@ -315,6 +312,7 @@ class RegistrationNotifier extends StateNotifier<RegistrationFormState> {
       email: email,
       mobileNumber: mobileNumber,
       age: age,
+      clearAge: clearAge,
       gender: gender,
     );
   }
@@ -444,6 +442,9 @@ class RegistrationNotifier extends StateNotifier<RegistrationFormState> {
           errors['mobileNumber'] =
               'Enter a valid mobile number with country code.';
         }
+        if (state.age == null || state.age! < 1 || state.age! > 120) {
+          errors['age'] = 'Enter a valid age between 1 and 120.';
+        }
         break;
 
       case 1: // Step 2: Category Selection
@@ -461,13 +462,35 @@ class RegistrationNotifier extends StateNotifier<RegistrationFormState> {
           if (state.studentDepartment.trim().isEmpty) {
             errors['studentDepartment'] = 'Enter your department / major.';
           }
+          if (state.studentMaatramRegNo.trim().length < 2) {
+            errors['studentMaatramRegNo'] =
+                'Enter your Maatram registration number.';
+          }
         } else if (state.category == 'ALUMNI') {
           if (state.alumniCollegeName.trim().isEmpty) {
             errors['alumniCollegeName'] = 'Enter your alma mater college name.';
           }
+          if (state.alumniDegree.trim().isEmpty) {
+            errors['alumniDegree'] = 'Enter your degree program.';
+          }
+          if (state.alumniBatchYear < 1970 ||
+              state.alumniBatchYear > state.alumniGraduationYear ||
+              state.alumniBatchYear > 2100) {
+            errors['alumniBatchYear'] =
+                'Enter a batch year between 1970 and your graduation year.';
+          }
+          if (state.alumniDepartment.trim().isEmpty) {
+            errors['alumniDepartment'] = 'Enter your department / major.';
+          }
           if (state.alumniOrganisation.trim().isEmpty) {
             errors['alumniOrganisation'] =
                 'Enter your current company or organization.';
+          }
+          if (state.alumniJobRole.trim().isEmpty) {
+            errors['alumniJobRole'] = 'Enter your job role.';
+          }
+          if (state.alumniLocation.trim().isEmpty) {
+            errors['alumniLocation'] = 'Enter your current location.';
           }
         } else if (state.category == 'CORPORATE') {
           if (state.corporateOrganisation.trim().isEmpty) {
@@ -476,6 +499,9 @@ class RegistrationNotifier extends StateNotifier<RegistrationFormState> {
           if (state.corporateDesignation.trim().isEmpty) {
             errors['corporateDesignation'] =
                 'Enter your professional designation.';
+          }
+          if (state.corporateLocation.trim().isEmpty) {
+            errors['corporateLocation'] = 'Enter your work location.';
           }
         }
         break;

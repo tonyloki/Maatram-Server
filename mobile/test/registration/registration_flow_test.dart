@@ -60,6 +60,20 @@ Widget createTestApp(Widget child) {
 }
 
 void main() {
+  test('student registration preserves preferences and starts without consent',
+      () {
+    const form = RegistrationFormState(
+      age: 19,
+      category: 'STUDENT',
+      availability: 'Weekends',
+      selectedSkills: ['Mentoring'],
+    );
+    expect(form.termsAccepted, isFalse);
+    final payload = form.toPayload().toJson();
+    expect(payload['availability'], 'Weekends');
+    expect(payload['student_details']['skills'], ['Mentoring']);
+  });
+
   group('Six-Step Guided Registration Tests', () {
     testWidgets('Wizard steps forward and backward correctly with validation',
         (tester) async {
@@ -103,6 +117,7 @@ void main() {
       await tester.enterText(textFields.at(1), 'Kannan');
       await tester.enterText(textFields.at(2), 'logesh@example.com');
       await tester.enterText(textFields.at(3), '+919876543210');
+      await tester.enterText(textFields.at(4), '22');
       await tester.pump(const Duration(milliseconds: 300));
 
       // Tap Continue -> advances to Step 2
@@ -127,7 +142,12 @@ void main() {
       // Fill Alumni details
       final alumniFields = find.byType(TextField);
       await tester.enterText(alumniFields.at(0), 'CEG Anna University');
-      await tester.enterText(alumniFields.at(3), 'Zoho Corporation');
+      await tester.enterText(alumniFields.at(1), 'B.Tech');
+      await tester.enterText(alumniFields.at(3), 'Mechanical');
+      await tester.enterText(alumniFields.at(4), '2020');
+      await tester.enterText(alumniFields.at(5), 'Zoho Corporation');
+      await tester.enterText(alumniFields.at(6), 'Engineer');
+      await tester.enterText(alumniFields.at(8), 'Chennai');
       await tester.pump(const Duration(milliseconds: 300));
 
       // Tap Continue -> advances to Step 4
@@ -147,6 +167,10 @@ void main() {
 
       expect(find.text('Step 5 of 6'), findsOneWidget);
       expect(find.text('Privacy & Consent'), findsWidgets);
+
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
 
       // Tap Continue -> advances to Step 6 (Review & Submit)
       await tester.tap(find.text('Continue'));
@@ -175,6 +199,9 @@ void main() {
       expect(mockAuth.submittedPayload?.email, 'logesh@example.com');
       expect(mockAuth.submittedPayload?.firstName, 'Logesh');
       expect(mockAuth.submittedPayload?.category, 'ALUMNI');
+      expect(mockAuth.submittedPayload?.alumniDetails?['department'],
+          'Mechanical');
+      expect(mockAuth.submittedPayload?.alumniDetails?['batch_year'], 2020);
     });
 
     testWidgets(
@@ -207,6 +234,7 @@ void main() {
       await tester.enterText(textFields.at(1), 'S');
       await tester.enterText(textFields.at(2), 'ramesh@example.com');
       await tester.enterText(textFields.at(3), '+919876543210');
+      await tester.enterText(textFields.at(4), '22');
       await tester.pump();
 
       await tester.tap(find.text('Continue'));

@@ -490,3 +490,19 @@ async def test_volunteer_can_view_own_attendance_history(
     assert data["total"] == 1
     assert data["items"][0]["status"] == "IN_PROGRESS"
     assert data["items"][0]["volunteer_profile_id"] == str(vol_profile.id)
+
+    assert data["items"][0]["points_earned"] is None
+    from decimal import Decimal
+
+    from src.models.gamification import PointTransaction
+
+    for amount in (Decimal("12.00"), Decimal("-1.25")):
+        async_db.add(PointTransaction(
+            volunteer_profile_id=vol_profile.id, event_id=event.id, event_points=amount,
+            total_points=amount, cycle_year=now.year, transaction_type="MANUAL_ADJUSTMENT",
+        ))
+    await async_db.commit()
+    refreshed = await client.get(
+        "/api/v1/attendance/me", headers={"Authorization": f"Bearer {vol_token}"}
+    )
+    assert refreshed.json()["items"][0]["points_earned"] == "10.75"

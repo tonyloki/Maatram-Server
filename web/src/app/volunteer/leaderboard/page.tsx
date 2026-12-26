@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback } from "react";
 import Image from "next/image";
 import {
   Trophy,
@@ -76,9 +77,7 @@ export default function VolunteerLeaderboardPage() {
     }
   }, [selectedCategory, selectedYear]);
 
-  useEffect(() => {
-    void loadLeaderboard();
-  }, [loadLeaderboard]);
+  usePageLoad(loadLeaderboard);
 
   // Purely dynamic backend records with zero fictional character contamination
   const displayRows: DisplayLeaderboardRow[] = React.useMemo(() => {

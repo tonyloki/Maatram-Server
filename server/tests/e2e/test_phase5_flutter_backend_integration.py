@@ -8,7 +8,6 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.database import get_db
 from src.core.security import generate_refresh_token, get_password_hash, hash_token
 from src.main import app
 from src.models.events import Event, EventRegistration
@@ -105,7 +104,7 @@ async def test_full_volunteer_lifecycle_e2e(
     assert login_res.status_code == 200, f"Login failed: {login_res.text}"
     login_data = login_res.json()
     access_token = login_data["access_token"]
-    refresh_token = login_data["refresh_token"]
+    assert login_data["refresh_token"]
     auth_headers = {"Authorization": f"Bearer {access_token}"}
 
     # -------------------------------------------------------------------------

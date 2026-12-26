@@ -99,10 +99,10 @@ class ReportRepository:
         def _parse_json_dict(val: Any) -> dict[str, Any]:
             if isinstance(val, str):
                 try:
-                    return json.loads(val)
-                except Exception:
+                    val = json.loads(val)
+                except json.JSONDecodeError:
                     return {}
-            return val or {}
+            return val if isinstance(val, dict) else {}
 
         total_volunteers = int(row["total_volunteers"] or 0)
         active_volunteers = int(row["active_volunteers"] or 0)
@@ -387,7 +387,7 @@ class ReportRepository:
         # Query yearly stats for these alumni
         yearly_map: dict[uuid.UUID, list[dict[str, Any]]] = {aid: [] for aid in alumni_ids}
         if alumni_ids:
-            year_col = func.extract("year", PointTransaction.created_at).label("yr")
+            year_col = PointTransaction.cycle_year.label("yr")
             yr_stmt = (
                 select(
                     PointTransaction.volunteer_profile_id,

@@ -1,20 +1,19 @@
 """Targeted test suite verifying web portal fixes and role-based access control."""
 
 import uuid
+from datetime import UTC
+
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.security import get_password_hash
 from src.integrations.email_templates import render_email_template
 from src.models.applications import VolunteerApplication
-from src.models.communications import CommunicationJob
 from src.models.users import User
-from src.models.volunteers import VolunteerProfile, StudentProfile, AlumniProfile
-from src.repositories.report_repo import report_repository
+from src.models.volunteers import VolunteerProfile
 from src.repositories.application_repo import application_repository
-from src.repositories.volunteer_repo import volunteer_repository
+from src.repositories.report_repo import report_repository
 
 
 @pytest.mark.asyncio
@@ -274,7 +273,8 @@ async def test_volunteer_cannot_invoke_admin_decision_or_audit_endpoints(client:
 @pytest.mark.asyncio
 async def test_pending_and_rejected_volunteers_blocked_from_event_registration(client: AsyncClient, async_db: AsyncSession):
     """Verify pending and rejected volunteers cannot register for events."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from src.models.events import Event
 
     # 0. Seed admin creator
@@ -289,7 +289,7 @@ async def test_pending_and_rejected_volunteers_blocked_from_event_registration(c
     await async_db.flush()
 
     # 1. Create a published event
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     event = Event(
         title="School Outreach Drive",
         description="Community outreach initiative to government high school students.",

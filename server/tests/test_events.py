@@ -384,6 +384,31 @@ async def test_volunteer_can_discover_published_events(
     assert pub_id in item_ids
     assert draft_res.json()["id"] not in item_ids
 
+    later = await client.post(
+        "/api/v1/events",
+        json=build_event_payload(start_delta_days=15),
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    later_id = later.json()["id"]
+    await client.post(
+        f"/api/v1/events/{later_id}/publish", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    for page, expected in [(1, later_id), (2, pub_id), (3, None)]:
+        result = await client.get(
+            "/api/v1/events",
+            params={
+                "page": page,
+                "limit": 1,
+                "latest_first": True,
+                "upcoming_only": True,
+                "search": "Loyola",
+            },
+            headers={"Authorization": f"Bearer {vol_token}"},
+        )
+        assert result.status_code == 200
+        assert result.json()["total"] == 2
+        assert [row["id"] for row in result.json()["items"]] == ([expected] if expected else [])
+
 
 @pytest.mark.asyncio
 async def test_admin_can_list_all_statuses(client: AsyncClient, async_db: AsyncSession) -> None:

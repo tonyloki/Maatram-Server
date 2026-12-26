@@ -11,13 +11,13 @@ Verifies:
 """
 
 import uuid
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.security import get_password_hash
 from src.integrations.cloudinary_client import cloudinary_client
-from src.models.media import MediaAsset
 from src.models.users import User
 from src.models.volunteers import VolunteerProfile
 

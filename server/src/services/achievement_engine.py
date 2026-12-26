@@ -8,10 +8,10 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.core.logging import get_logger
 from src.models.admin import AuditLog
@@ -20,6 +20,7 @@ from src.models.events import Event, EventRegistration
 from src.models.gamification import AchievementDefinition, PointTransaction, VolunteerAchievement
 from src.models.notifications import DeviceToken
 from src.models.volunteers import VolunteerProfile
+from src.repositories.gamification_repo import gamification_repository
 from src.services.notification_service import notification_service
 
 logger = get_logger(__name__)
@@ -369,6 +370,10 @@ def _compute_max_consecutive_months(year_months: list[tuple[int, int]]) -> int:
     return best
 
 
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 def _get_tz(tz_name: str | None) -> Any:
     """Resolve IANA timezone with deterministic IST fallback when tzdata is absent on Windows."""
     name = tz_name or "Asia/Kolkata"
@@ -470,113 +475,98 @@ class AchievementEngine:
         cycle_year: int | None = None,
     ) -> VolunteerMetricsSnapshot:
         """Compute canonical metrics for a volunteer from PostgreSQL records."""
-        vp_stmt = (
-            select(VolunteerProfile)
-            .where(VolunteerProfile.id == volunteer_profile_id)
-            .options(
-                selectinload(VolunteerProfile.user),
-                selectinload(VolunteerProfile.student_profile),
-                selectinload(VolunteerProfile.alumni_profile),
-                selectinload(VolunteerProfile.applications),
-            )
+        batch = await self._collect_metrics(
+            db, [volunteer_profile_id], cycle_year, include_rank=True
         )
-        vp = (await db.execute(vp_stmt)).scalar_one_or_none()
-        if not vp:
-            return VolunteerMetricsSnapshot(
-                is_approved=False,
-                verified_events_count=0,
-                verified_hours=Decimal("0.00"),
-                total_points=Decimal("0.00"),
-                distinct_categories=[],
-                category_event_counts={},
-                max_consecutive_months=0,
-                early_registrations_count=0,
-                has_campus_affiliation=False,
-                best_rank=None,
-                current_rank=None,
-            )
-
-        user_approved = bool(vp.user and vp.user.status == "APPROVED")
-        if vp.applications:
-            app_approved = any(
-                a.status == "APPROVED" and (a.current_stage or 0) >= 6
-                for a in vp.applications
-            )
-            is_approved = user_approved and app_approved
-        else:
-            is_approved = user_approved
-        has_campus = bool(
-            (vp.student_profile and vp.student_profile.college_name)
-            or (vp.alumni_profile and vp.alumni_profile.college_name)
+        if volunteer_profile_id in batch:
+            return batch[volunteer_profile_id][1]
+        return VolunteerMetricsSnapshot(
+            is_approved=False,
+            verified_events_count=0,
+            verified_hours=Decimal(0),
+            total_points=Decimal(0),
+            distinct_categories=[],
+            category_event_counts={},
+            max_consecutive_months=0,
+            early_registrations_count=0,
+            has_campus_affiliation=False,
+            best_rank=None,
+            current_rank=None,
         )
 
-        # Combined aggregate query for ledger points, verified hours, distinct completed events, and rank-year points
-        rank_year = cycle_year or datetime.now(UTC).year
-        pt_agg_stmt = select(
-            func.coalesce(func.sum(PointTransaction.total_points), Decimal("0.00")),
-            func.coalesce(func.sum(PointTransaction.hours_credited), Decimal("0.00")),
-            func.count(
-                func.distinct(
-                    case(
-                        (
-                            (PointTransaction.transaction_type == "EVENT_COMPLETION")
-                            & (PointTransaction.event_id.isnot(None)),
-                            PointTransaction.event_id,
-                        ),
-                        else_=None,
-                    )
+    async def _collect_metrics(
+        self,
+        db: AsyncSession,
+        ids: list[uuid.UUID],
+        cycle_year: int | None,
+        *,
+        include_rank: bool,
+    ) -> dict[uuid.UUID, tuple[uuid.UUID, VolunteerMetricsSnapshot]]:
+        """Read one bounded group at a time, sharing historical queries across attendees."""
+        profiles = (
+            await db.scalars(
+                select(VolunteerProfile)
+                .where(VolunteerProfile.id.in_(ids))
+                .options(
+                    joinedload(VolunteerProfile.user),
+                    joinedload(VolunteerProfile.student_profile),
+                    joinedload(VolunteerProfile.alumni_profile),
+                    selectinload(VolunteerProfile.applications),
                 )
-            ),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (PointTransaction.cycle_year == rank_year, PointTransaction.total_points),
-                        else_=Decimal("0.00"),
-                    )
+            )
+        ).all()
+        ledger = (
+            select(
+                PointTransaction.volunteer_profile_id,
+                func.sum(PointTransaction.total_points),
+                func.sum(PointTransaction.hours_credited),
+                func.count(func.distinct(PointTransaction.event_id)).filter(
+                    PointTransaction.transaction_type == "EVENT_COMPLETION"
                 ),
-                Decimal("0.00"),
-            ),
-        ).where(PointTransaction.volunteer_profile_id == volunteer_profile_id)
-        if cycle_year is not None:
-            pt_agg_stmt = pt_agg_stmt.where(PointTransaction.cycle_year == cycle_year)
-        pts_row = (await db.execute(pt_agg_stmt)).one()
-        total_points = Decimal(str(pts_row[0] or "0.00"))
-        verified_hours = Decimal(str(pts_row[1] or "0.00"))
-        verified_events_count = int(pts_row[2] or 0)
-        vol_year_pts = Decimal(str(pts_row[3] or "0.00"))
-
-        # Event categories + event dates (in event timezone) for streak and diversity calculation
-        ev_stmt = (
-            select(Event.id, Event.category, Event.start_time, Event.timezone)
-            .join(PointTransaction, PointTransaction.event_id == Event.id)
+            )
+            .where(PointTransaction.volunteer_profile_id.in_(ids))
+            .group_by(PointTransaction.volunteer_profile_id)
+        )
+        events = (
+            select(
+                PointTransaction.volunteer_profile_id,
+                Event.id,
+                Event.category,
+                Event.start_time,
+                Event.timezone,
+            )
+            .join(Event, PointTransaction.event_id == Event.id)
             .where(
-                PointTransaction.volunteer_profile_id == volunteer_profile_id,
+                PointTransaction.volunteer_profile_id.in_(ids),
                 PointTransaction.transaction_type == "EVENT_COMPLETION",
-                PointTransaction.event_id.isnot(None),
             )
             .distinct()
         )
         if cycle_year is not None:
-            ev_stmt = ev_stmt.where(PointTransaction.cycle_year == cycle_year)
-        ev_rows = (await db.execute(ev_stmt)).all()
+            ledger = ledger.where(PointTransaction.cycle_year == cycle_year)
+            events = events.where(PointTransaction.cycle_year == cycle_year)
+        totals = {
+            pid: (points, hours, completed)
+            for pid, points, hours, completed in (await db.execute(ledger)).all()
+        }
+        categories: dict[uuid.UUID, dict[str, int]] = {}
+        months: dict[uuid.UUID, list[tuple[int, int]]] = {}
+        for pid, _, category, start_dt, zone in (await db.execute(events)).all():
+            counts = categories.setdefault(pid, {})
+            counts[category] = counts.get(category, 0) + 1
+            local = _as_utc(start_dt).astimezone(_get_tz(zone))
+            months.setdefault(pid, []).append((local.year, local.month))
 
-        cat_counts: dict[str, int] = {}
-        year_months: list[tuple[int, int]] = []
-        for _eid, cat, start_dt, ev_tz in ev_rows:
-            cat_counts[cat] = cat_counts.get(cat, 0) + 1
-            if start_dt:
-                aware_dt = start_dt.replace(tzinfo=UTC) if start_dt.tzinfo is None else start_dt
-                local_dt = aware_dt.astimezone(_get_tz(ev_tz))
-                year_months.append((local_dt.year, local_dt.month))
-
-        max_streak = _compute_max_consecutive_months(year_months)
-
-        # Early bird registrations: registered within 24 hours of event opening/publication
         reg_stmt = (
-            select(EventRegistration.event_id, EventRegistration.created_at, Event.created_at)
+            select(
+                EventRegistration.volunteer_profile_id,
+                EventRegistration.event_id,
+                EventRegistration.created_at,
+                Event.created_at,
+            )
             .join(Event, EventRegistration.event_id == Event.id)
             .where(
-                EventRegistration.volunteer_profile_id == volunteer_profile_id,
+                EventRegistration.volunteer_profile_id.in_(ids),
                 EventRegistration.status.notin_(("WITHDRAWN", "DECLINED")),
             )
         )
@@ -590,7 +580,7 @@ class AchievementEngine:
         reg_rows = (await db.execute(reg_stmt)).all()
 
         # Look up publication timestamps from AuditLog if an event transitioned from DRAFT -> PUBLISHED
-        event_ids = [str(r[0]) for r in reg_rows]
+        event_ids = {str(r[1]) for r in reg_rows}
         published_at_map: dict[str, datetime] = {}
         if event_ids:
             pub_stmt = (
@@ -606,45 +596,55 @@ class AchievementEngine:
                     if new_state.get("status") == "PUBLISHED":
                         published_at_map[res_id] = pub_dt
 
-        early_event_ids: set[uuid.UUID] = set()
-        for ev_id, reg_created, ev_created in reg_rows:
-            opened_at = published_at_map.get(str(ev_id), ev_created)
-            if reg_created and opened_at:
-                rc = reg_created.replace(tzinfo=UTC) if reg_created.tzinfo is None else reg_created
-                ec = opened_at.replace(tzinfo=UTC) if opened_at.tzinfo is None else opened_at
-                delta = rc - ec
-                if timedelta(0) <= delta <= timedelta(hours=24):
-                    early_event_ids.add(ev_id)
-        early_count = len(early_event_ids)
+        early: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for pid, event_id, registered, created in reg_rows:
+            opened = published_at_map.get(str(event_id), created)
+            if (
+                registered
+                and opened
+                and timedelta(0) <= _as_utc(registered) - _as_utc(opened) <= timedelta(hours=24)
+            ):
+                early.setdefault(pid, set()).add(event_id)
 
-        # Current leaderboard rank (for selected year or current year) via SQL COUNT subquery
-        current_rank: int | None = None
-        if vol_year_pts > Decimal("0.00"):
-            ahead_subq = (
-                select(PointTransaction.volunteer_profile_id)
-                .where(PointTransaction.cycle_year == rank_year)
-                .group_by(PointTransaction.volunteer_profile_id)
-                .having(func.sum(PointTransaction.total_points) > vol_year_pts)
-                .subquery()
+        ranks = (
+            await gamification_repository.get_public_ranks(
+                db, ids, cycle_year or datetime.now(UTC).year
             )
-            ahead_count = int(
-                (await db.execute(select(func.count()).select_from(ahead_subq))).scalar_one() or 0
-            )
-            current_rank = ahead_count + 1
-
-        return VolunteerMetricsSnapshot(
-            is_approved=is_approved,
-            verified_events_count=verified_events_count,
-            verified_hours=verified_hours,
-            total_points=total_points,
-            distinct_categories=sorted(cat_counts.keys()),
-            category_event_counts=cat_counts,
-            max_consecutive_months=max_streak,
-            early_registrations_count=early_count,
-            has_campus_affiliation=has_campus,
-            best_rank=current_rank,
-            current_rank=current_rank,
+            if include_rank
+            else {}
         )
+        snapshots: dict[uuid.UUID, tuple[uuid.UUID, VolunteerMetricsSnapshot]] = {}
+        for vp in profiles:
+            approved = bool(vp.user and vp.user.status == "APPROVED") and (
+                not vp.applications
+                or any(
+                    app.status == "APPROVED" and (app.current_stage or 0) >= 6
+                    for app in vp.applications
+                )
+            )
+            campus = bool(
+                (vp.student_profile and vp.student_profile.college_name)
+                or (vp.alumni_profile and vp.alumni_profile.college_name)
+            )
+            points, hours, completed = totals.get(vp.id, (Decimal(0), Decimal(0), 0))
+            counts = categories.get(vp.id, {})
+            snapshots[vp.id] = (
+                vp.user_id,
+                VolunteerMetricsSnapshot(
+                    is_approved=approved,
+                    verified_events_count=completed,
+                    verified_hours=hours,
+                    total_points=points,
+                    distinct_categories=sorted(counts),
+                    category_event_counts=counts,
+                    max_consecutive_months=_compute_max_consecutive_months(months.get(vp.id, [])),
+                    early_registrations_count=len(early.get(vp.id, set())),
+                    has_campus_affiliation=campus,
+                    best_rank=ranks.get(vp.id),
+                    current_rank=ranks.get(vp.id),
+                ),
+            )
+        return snapshots
 
     def evaluate_definition(
         self,
@@ -818,20 +818,63 @@ class AchievementEngine:
         """Evaluate all active non-period (and optionally rank) badges for a volunteer."""
         if definitions is None:
             definitions = await self.ensure_official_catalogue(db)
-        metrics = await self.collect_volunteer_metrics(db, volunteer_profile_id, cycle_year=None)
-
-        vp_user_id = (
-            await db.execute(
-                select(VolunteerProfile.user_id).where(VolunteerProfile.id == volunteer_profile_id)
-            )
-        ).scalar_one_or_none()
-
-        existing_stmt = select(VolunteerAchievement).where(
-            VolunteerAchievement.volunteer_profile_id == volunteer_profile_id
+        return await self.evaluate_volunteers(
+            db,
+            [volunteer_profile_id],
+            definitions=definitions,
+            include_leaderboard_rank=include_leaderboard_rank,
+            trigger_source=trigger_source,
         )
-        existing_rows = (await db.execute(existing_stmt)).scalars().all()
-        existing_keys = {(r.achievement_id, r.evaluation_period) for r in existing_rows}
 
+    async def evaluate_volunteers(
+        self,
+        db: AsyncSession,
+        profile_ids: list[uuid.UUID],
+        *,
+        definitions: list[AchievementDefinition],
+        include_leaderboard_rank: bool = False,
+        trigger_source: str,
+    ) -> int:
+        total = 0
+        unique_ids = list(dict.fromkeys(profile_ids))
+        for start in range(0, len(unique_ids), 100):
+            ids = unique_ids[start : start + 100]
+            snapshots = await self._collect_metrics(
+                db, ids, None, include_rank=include_leaderboard_rank
+            )
+            existing = select(
+                VolunteerAchievement.volunteer_profile_id, VolunteerAchievement.achievement_id
+            ).where(
+                VolunteerAchievement.volunteer_profile_id.in_(ids),
+                VolunteerAchievement.evaluation_period == "LIFETIME",
+            )
+            earned: dict[uuid.UUID, set[tuple[uuid.UUID, str]]] = {}
+            for pid, badge_id in (await db.execute(existing)).all():
+                earned.setdefault(pid, set()).add((badge_id, "LIFETIME"))
+            for pid, (user_id, metrics) in snapshots.items():
+                total += await self._award_eligible(
+                    db,
+                    pid,
+                    user_id,
+                    metrics,
+                    definitions,
+                    earned.get(pid, set()),
+                    include_leaderboard_rank,
+                    trigger_source,
+                )
+        return total
+
+    async def _award_eligible(
+        self,
+        db: AsyncSession,
+        volunteer_profile_id: uuid.UUID,
+        vp_user_id: uuid.UUID,
+        metrics: VolunteerMetricsSnapshot,
+        definitions: list[AchievementDefinition],
+        existing_keys: set[tuple[uuid.UUID, str]],
+        include_leaderboard_rank: bool,
+        trigger_source: str,
+    ) -> int:
         awarded_count = 0
         for defn in definitions:
             if not defn.is_active:

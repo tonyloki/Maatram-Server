@@ -4,9 +4,10 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.selectable import Subquery
 
 from src.models.consent import ConsentRecord
 from src.models.gamification import AchievementDefinition, PointTransaction, VolunteerAchievement
@@ -109,55 +110,40 @@ class GamificationRepository:
         db: AsyncSession,
         volunteer_profile_id: uuid.UUID,
         cycle_year: int,
-    ) -> tuple[Decimal, Decimal, int, int]:
-        """Aggregate total points, credited hours, completed events, and badge counts."""
-        # Total points and total hours for cycle year
-        pt_stmt = select(
-            func.coalesce(func.sum(PointTransaction.total_points), Decimal("0.00")),
-            func.coalesce(func.sum(PointTransaction.hours_credited), Decimal("0.00")),
-        ).where(
-            PointTransaction.volunteer_profile_id == volunteer_profile_id,
-            PointTransaction.cycle_year == cycle_year,
-        )
-        pt_res = await db.execute(pt_stmt)
-        pts_row = pt_res.one()
-        total_pts = Decimal(str(pts_row[0] or "0.00"))
-        total_hrs = Decimal(str(pts_row[1] or "0.00"))
-
-        # Distinct completed events attended
-        events_stmt = select(func.count(func.distinct(PointTransaction.event_id))).where(
-            PointTransaction.volunteer_profile_id == volunteer_profile_id,
-            PointTransaction.transaction_type == "EVENT_COMPLETION",
-            PointTransaction.event_id.isnot(None),
-            PointTransaction.cycle_year == cycle_year,
-        )
-        events_res = await db.execute(events_stmt)
-        completed_events = events_res.scalar_one()
-
-        # Earned badges count (lifetime, non-revoked)
-        badge_stmt = (
-            select(func.count())
-            .select_from(VolunteerAchievement)
+    ) -> tuple[Decimal, Decimal, int, int, int, int]:
+        """One round trip for yearly ledger totals and lifetime recognition."""
+        earned = (
+            select(VolunteerAchievement.achievement_id)
             .where(
                 VolunteerAchievement.volunteer_profile_id == volunteer_profile_id,
                 VolunteerAchievement.status == "EARNED",
             )
+            .subquery()
         )
-        badge_res = await db.execute(badge_stmt)
-        badge_count = badge_res.scalar_one()
+        badges = select(func.count()).select_from(earned).scalar_subquery()
+        catalogue = (
+            select(func.count())
+            .select_from(AchievementDefinition)
+            .where(AchievementDefinition.is_active.is_(True))
+        )
+        unlocked = catalogue.where(AchievementDefinition.id.in_(select(earned.c.achievement_id)))
+        stmt = select(
+            func.coalesce(func.sum(PointTransaction.total_points), Decimal("0.00")),
+            func.coalesce(func.sum(PointTransaction.hours_credited), Decimal("0.00")),
+            func.count(func.distinct(PointTransaction.event_id)).filter(
+                PointTransaction.transaction_type == "EVENT_COMPLETION"
+            ),
+            badges,
+            unlocked.scalar_subquery(),
+            catalogue.scalar_subquery(),
+        ).where(
+            PointTransaction.volunteer_profile_id == volunteer_profile_id,
+            PointTransaction.cycle_year == cycle_year,
+        )
+        row = (await db.execute(stmt)).one()
+        return row[0], row[1], row[2], row[3], row[4], row[5]
 
-        return total_pts, total_hrs, completed_events, badge_count
-
-    async def get_leaderboard_rankings(
-        self,
-        db: AsyncSession,
-        category: str | None,
-        cycle_year: int,
-        skip: int = 0,
-        limit: int = 50,
-        is_admin: bool = False,
-    ) -> tuple[list[dict[str, object]], int]:
-        """Fetch multi-tier leaderboard rankings respecting affirmative privacy consent for volunteers, but revealing all real names to administrators."""
+    def _ranked_volunteers(self, cycle_year: int, category: str | None, is_admin: bool) -> Subquery:
         # Join PointTransaction with VolunteerProfile and ConsentRecord
         query = (
             select(
@@ -200,27 +186,59 @@ class GamificationRepository:
         if category and category.upper() not in ("ALL", "OVERALL"):
             query = query.where(VolunteerProfile.category == category.upper())
 
-        # Count total qualifying ranked volunteers
-        count_stmt = select(func.count()).select_from(query.subquery())
-        total_res = await db.execute(count_stmt)
-        total = total_res.scalar_one()
-
-        # Order by total points descending, then tie-breaker
-        ranked_query = (
-            query.order_by(
-                desc("total_points"),
-                "first_awarded_at",
-                VolunteerProfile.id,
+        totals = query.subquery()
+        position = (
+            func.row_number()
+            .over(
+                order_by=(
+                    totals.c.total_points.desc(),
+                    totals.c.first_awarded_at,
+                    totals.c.profile_id,
+                )
             )
+            .label("position")
+        )
+        return select(totals, position).subquery()
+
+    async def get_public_ranks(
+        self, db: AsyncSession, profile_ids: list[uuid.UUID], cycle_year: int
+    ) -> dict[uuid.UUID, int]:
+        ranked = self._ranked_volunteers(cycle_year, None, False)
+        stmt = select(ranked.c.profile_id, ranked.c.position).where(
+            ranked.c.profile_id.in_(profile_ids)
+        )
+        return {row[0]: int(row[1]) for row in (await db.execute(stmt)).all()}
+
+    async def get_public_rank(
+        self, db: AsyncSession, profile_id: uuid.UUID, cycle_year: int
+    ) -> int | None:
+        return (await self.get_public_ranks(db, [profile_id], cycle_year)).get(profile_id)
+
+    async def get_leaderboard_rankings(
+        self,
+        db: AsyncSession,
+        category: str | None,
+        cycle_year: int,
+        skip: int = 0,
+        limit: int = 50,
+        is_admin: bool = False,
+    ) -> tuple[list[dict[str, object]], int]:
+        """Fetch multi-tier leaderboard rankings respecting affirmative privacy consent for volunteers, but revealing all real names to administrators."""
+        ranked = self._ranked_volunteers(cycle_year, category, is_admin)
+        page = (
+            select(ranked, func.count().over().label("total"))
+            .order_by(ranked.c.position)
             .offset(skip)
             .limit(limit)
         )
-        rows_res = await db.execute(ranked_query)
-        rows = rows_res.all()
+        rows = (await db.execute(page)).all()
+        total = int(rows[0].total) if rows else 0
+        if not rows and skip:
+            total = int(await db.scalar(select(func.count()).select_from(ranked)) or 0)
 
         results: list[dict[str, object]] = []
-        for idx, r in enumerate(rows):
-            rank = skip + idx + 1
+        for r in rows:
+            rank = int(r.position)
             if is_admin:
                 is_anon = False
                 name = f"{r.first_name} {r.last_name}"
@@ -252,7 +270,9 @@ class GamificationRepository:
         stmt = (
             select(AchievementDefinition)
             .where(AchievementDefinition.is_active.is_(True))
-            .order_by(AchievementDefinition.sort_order.asc(), AchievementDefinition.created_at.asc())
+            .order_by(
+                AchievementDefinition.sort_order.asc(), AchievementDefinition.created_at.asc()
+            )
         )
         result = await db.execute(stmt)
         return list(result.scalars().all())

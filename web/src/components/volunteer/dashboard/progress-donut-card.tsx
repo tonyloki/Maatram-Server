@@ -6,20 +6,14 @@ import { Award, ArrowRight } from "lucide-react";
 import { GamificationSummaryResponse } from "@/types";
 
 interface ProgressDonutCardProps {
-  displayName: string;
-  summary: GamificationSummaryResponse | null;
+  summary: GamificationSummaryResponse;
 }
 
-export function ProgressDonutCard({
-  displayName,
-  summary,
-}: ProgressDonutCardProps) {
-  // Derive progress strictly from backend completed events count
-  const eventsCount = summary?.completed_events_count ?? 0;
-  // Next tier target in intervals of 5
-  const targetMilestone = Math.max(5, Math.ceil((eventsCount + 1) / 5) * 5);
-  const remaining = Math.max(0, targetMilestone - eventsCount);
-  const percentage = Math.min(100, Math.round((eventsCount / targetMilestone) * 100));
+export function ProgressDonutCard({ summary }: ProgressDonutCardProps) {
+  const total = summary.active_badges_total;
+  const earned = summary.active_badges_unlocked;
+  if (!total) return null;
+  const percentage = Math.round((earned / total) * 100);
 
   // SVG circular geometry
   const radius = 42;
@@ -36,11 +30,11 @@ export function ProgressDonutCard({
               <Award className="w-4 h-4 text-[#F5B817]" />
             </div>
             <h3 className="text-base font-extrabold tracking-tight">
-              Your Progress
+              Lifetime badges
             </h3>
           </div>
           <Link
-            href="/volunteer/profile"
+            href="/volunteer/profile?tab=achievements"
             className="text-xs font-bold text-[#B45309] hover:text-[#946C00] hover:underline flex items-center gap-1 transition-colors"
           >
             <span>View Details</span>
@@ -85,28 +79,15 @@ export function ProgressDonutCard({
           </div>
 
           {/* Dynamic Authentic Copy */}
-          <p className="text-xs text-[#4B5563] text-center mt-3 mb-2 leading-relaxed max-w-xs">
-            {eventsCount === 0 ? (
-              <>
-                Welcome, <span className="font-bold text-[#1F2421]">{displayName}</span>! Participate in your first volunteering drive to earn impact points.
-              </>
-            ) : (
-              <>
-                Keep going, <span className="font-bold text-[#1F2421]">{displayName}</span>! You&apos;ve completed {eventsCount} drives and are making a difference in the community.
-              </>
-            )}
+          <p className="mt-3 text-sm text-[#4B5563]">
+            {earned} of {total} active badges unlocked
           </p>
         </div>
       </div>
-
-      {/* Milestone Celebration Banner */}
-      <div className="mt-4 p-3 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-xs font-bold text-[#78350F] text-center flex items-center justify-center gap-1.5 shadow-2xs">
-        <span>
-          {remaining === 1
-            ? "1 more event to reach the next milestone 🎉"
-            : `${remaining} more events to reach the next milestone tier 🎉`}
-        </span>
-      </div>
+      <Link href="/volunteer/profile?tab=achievements"
+        className="mt-4 rounded-xl bg-[#FEF3C7] p-3 text-center text-sm font-semibold text-[#78350F]">
+        {earned === total ? "View your collection" : "See badge requirements"}
+      </Link>
     </div>
   );
 }

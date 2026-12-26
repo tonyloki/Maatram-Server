@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback } from "react";
 import {
   FileText,
   Search,
@@ -65,9 +66,7 @@ export default function AdminAuditLogsPage() {
     }
   }, [page, limit, actionFilter, resourceFilter]);
 
-  useEffect(() => {
-    fetchLogs();
-  }, [fetchLogs]);
+  usePageLoad(fetchLogs);
 
   const handleFilterSubmit = (e: React.FormEvent) => {
     e.preventDefault();

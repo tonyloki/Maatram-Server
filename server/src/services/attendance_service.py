@@ -417,17 +417,16 @@ class AttendanceService:
             old_hours = self._calculate_hours_credited(old_duration)
             new_hours = self._calculate_hours_credited(new_duration)
 
+            from src.services.gamification_service import gamification_service
+
             old_qualifying = (old_duration or 0) >= settings.EVENT_QUALIFICATION_MIN_MINUTES
             new_qualifying = new_duration >= settings.EVENT_QUALIFICATION_MIN_MINUTES
 
-            old_event_points = Decimal("10.00") if old_qualifying else Decimal("0.00")
-            new_event_points = Decimal("10.00") if new_qualifying else Decimal("0.00")
-
-            old_hour_points = (old_hours * Decimal("2.00")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+            old_event_points, old_hour_points, _, old_hours = (
+                gamification_service.calculate_scoring(old_duration, old_qualifying)
             )
-            new_hour_points = (new_hours * Decimal("2.00")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+            new_event_points, new_hour_points, _, new_hours = (
+                gamification_service.calculate_scoring(new_duration, new_qualifying)
             )
 
             diff_event_points = new_event_points - old_event_points
@@ -468,13 +467,12 @@ class AttendanceService:
                 )
         elif event and event.status == "COMPLETED" and new_duration > 0:
             # Event was completed while volunteer was INCOMPLETE/ABSENT; issue initial completion award
-            new_hours = self._calculate_hours_credited(new_duration)
+            from src.services.gamification_service import gamification_service
+
             new_qualifying = new_duration >= settings.EVENT_QUALIFICATION_MIN_MINUTES
-            new_event_points = Decimal("10.00") if new_qualifying else Decimal("0.00")
-            new_hour_points = (new_hours * Decimal("2.00")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+            new_event_points, new_hour_points, total_points, new_hours = (
+                gamification_service.calculate_scoring(new_duration, new_qualifying)
             )
-            total_points = new_event_points + new_hour_points
 
             if total_points > Decimal("0.00") or new_hours > Decimal("0.00"):
                 tz_name = event.timezone or "Asia/Kolkata"
@@ -523,11 +521,9 @@ class AttendanceService:
                     tx_res = await db.execute(stmt)
                     existing_tx = tx_res.scalars().first()
                     if existing_tx and old_duration is not None:
-                        old_hours = self._calculate_hours_credited(old_duration)
                         old_qualifying = old_duration >= settings.EVENT_QUALIFICATION_MIN_MINUTES
-                        old_ev_pts = Decimal("10.00") if old_qualifying else Decimal("0.00")
-                        old_hr_pts = (old_hours * Decimal("2.00")).quantize(
-                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        old_ev_pts, old_hr_pts, _, old_hours = (
+                            gamification_service.calculate_scoring(old_duration, old_qualifying)
                         )
                         diff_ev = new_event_points - old_ev_pts
                         diff_hr = new_hour_points - old_hr_pts
@@ -766,6 +762,11 @@ class AttendanceService:
         )
 
         items = [self._build_record_response(r) for r in records]
+        totals = await attendance_repository.points_by_event(
+            db, profile.id, {item.event_id for item in items}
+        )
+        for item in items:
+            item.points_earned = totals.get(item.event_id)
         total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
         return AttendanceListResponse(

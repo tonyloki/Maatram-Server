@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user, get_db, require_role, verify_csrf
+from src.api.deps import get_current_user, get_db, get_event_user, require_role, verify_csrf
 from src.models.users import User
 from src.schemas.media import (
     EventGalleryResponse,
@@ -103,10 +103,10 @@ async def delete_media_asset(
 async def get_event_photos(
     event_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_event_user)],
 ) -> EventGalleryResponse:
     """Retrieve gallery photos associated with an event."""
-    return await media_service.get_event_gallery(db=db, event_id=event_id)
+    return await media_service.get_event_gallery(db=db, event_id=event_id, user=current_user)
 
 
 @router.post(

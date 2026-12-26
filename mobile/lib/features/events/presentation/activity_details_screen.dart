@@ -10,19 +10,7 @@ import '../../../core/theme/typography.dart';
 import '../../../core/widgets/badges/status_badge.dart';
 import '../../../core/widgets/buttons/maatram_button.dart';
 import '../../../core/widgets/layout/organic_background.dart';
-import '../../gamification/data/gamification_repository.dart';
 import '../state/activity_controller.dart';
-
-final _eventPointsProvider =
-    FutureProvider.autoDispose.family<double?, String>((ref, eventId) async {
-  if (eventId.isEmpty) return null;
-  final ledger =
-      await ref.watch(gamificationRepositoryProvider).getLedger(pageSize: 50);
-  if (ledger == null) return null;
-  final matching = ledger.items.where((tx) => tx.eventId == eventId).toList();
-  if (matching.isEmpty) return null;
-  return matching.fold<double>(0.0, (sum, tx) => sum + tx.totalPoints);
-});
 
 class ActivityDetailsScreen extends ConsumerWidget {
   final String activityId;
@@ -43,16 +31,7 @@ class ActivityDetailsScreen extends ConsumerWidget {
             .where((a) => a.id == activityId)
             .firstOrNull;
 
-    final ledgerPointsAsync = resolvedAttendance != null
-        ? ref.watch(_eventPointsProvider(resolvedAttendance.eventId))
-        : const AsyncValue<double?>.data(null);
-
-    final double? earnedPoints = ledgerPointsAsync.valueOrNull ??
-        (resolvedAttendance != null &&
-                resolvedAttendance.status.toUpperCase() == 'COMPLETED'
-            ? ((resolvedAttendance.hoursCredited * 2) + 10)
-            : null);
-
+    final earnedPoints = resolvedAttendance?.pointsEarned;
     final checkInText = resolvedAttendance != null
         ? DateFormat('h:mm a').format(resolvedAttendance.checkInTime.toLocal())
         : '—';
@@ -145,7 +124,7 @@ class ActivityDetailsScreen extends ConsumerWidget {
                         child: _buildMetric(
                           label: 'Points Earned',
                           value: earnedPoints != null
-                              ? '+${earnedPoints.toInt()} pts'
+                              ? '${NumberFormat("+0.##;-0.##").format(earnedPoints)} pts'
                               : '—',
                           icon: Icons.stars_rounded,
                           accentColor: MaatramColors.primaryGold,

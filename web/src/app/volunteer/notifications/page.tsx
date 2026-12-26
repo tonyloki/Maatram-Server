@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -40,11 +41,11 @@ export default function VolunteerNotificationsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    loadNotifications();
-  }, [loadNotifications]);
+  usePageLoad(loadNotifications);
 
   const handleMarkAsRead = async (id: string) => {
+    const prevNotifications = notifications;
+    const prevUnread = unreadCount;
     // Optimistic update
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, is_read: true, read_at: new Date().toISOString() } : n))
@@ -54,11 +55,16 @@ export default function VolunteerNotificationsPage() {
     try {
       await apiClient(`/notifications/${id}/read`, { method: "PATCH" });
     } catch (err: unknown) {
+      // Revert optimistic state on backend failure
+      setNotifications(prevNotifications);
+      setUnreadCount(prevUnread);
       console.warn("Failed to mark notification as read", err);
     }
   };
 
   const handleMarkAllAsRead = async () => {
+    const prevNotifications = notifications;
+    const prevUnread = unreadCount;
     setNotifications((prev) =>
       prev.map((n) => ({ ...n, is_read: true, read_at: new Date().toISOString() }))
     );
@@ -67,6 +73,9 @@ export default function VolunteerNotificationsPage() {
     try {
       await apiClient("/notifications/read-all", { method: "POST" });
     } catch (err: unknown) {
+      // Revert optimistic state on backend failure
+      setNotifications(prevNotifications);
+      setUnreadCount(prevUnread);
       console.warn("Failed to mark all notifications as read", err);
     }
   };

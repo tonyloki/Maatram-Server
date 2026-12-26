@@ -2,11 +2,13 @@
 
 from collections.abc import AsyncGenerator
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
 
-from src.core.database import get_db
+from src.core import database
 from src.core.rate_limiter import rate_limiter
 from src.main import app
 from src.models import Base
@@ -14,7 +16,7 @@ from src.models import Base
 # Shared in-memory SQLite database across connections via cache=shared URI
 TEST_DATABASE_URL = "sqlite+aiosqlite:///file:testdb?mode=memory&cache=shared&uri=true"
 
-test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+test_engine = create_async_engine(TEST_DATABASE_URL, echo=False, poolclass=StaticPool)
 TestingSessionLocal = async_sessionmaker(
     bind=test_engine,
     class_=AsyncSession,
@@ -53,22 +55,9 @@ async def async_db() -> AsyncGenerator[AsyncSession]:
 
 
 @pytest_asyncio.fixture
-async def client() -> AsyncGenerator[AsyncClient]:
-    """Provide asynchronous HTTP test client with database dependency override."""
-
-    async def override_get_db() -> AsyncGenerator[AsyncSession]:
-        async with TestingSessionLocal() as session:
-            try:
-                yield session
-                await session.commit()
-            except Exception:
-                await session.rollback()
-                raise
-
-    app.dependency_overrides[get_db] = override_get_db
-
+async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient]:
+    """Run the actual request session lifecycle against the isolated test database."""
+    monkeypatch.setattr(database, "AsyncSessionLocal", TestingSessionLocal)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
-
-    app.dependency_overrides.clear()

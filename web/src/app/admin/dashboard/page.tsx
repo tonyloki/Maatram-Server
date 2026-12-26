@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -44,9 +45,7 @@ export default function AdminDashboardPage() {
     }
   }, [selectedYear]);
 
-  useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
+  usePageLoad(loadDashboard);
 
   const formatRelativeTime = (isoString: string) => {
     try {

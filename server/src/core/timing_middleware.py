@@ -1,43 +1,40 @@
-"""Request timing and observability middleware for Maatram FastAPI backend."""
+"""Time HTTP requests up to response headers without buffering streaming bodies."""
 
 import time
 
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.core.logging import logger
 
 
-class RequestTimingMiddleware(BaseHTTPMiddleware):
-    """Measures endpoint latency, attaches observability headers (X-Process-Time, Server-Timing),
+class RequestTimingMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-    and emits structured logs for slow requests without leaking credentials or tokens.
-    """
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        start_time = time.perf_counter()
+        start = time.perf_counter()
 
-        response = await call_next(request)
+        async def send_timed(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                elapsed = time.perf_counter() - start
+                ms = round(elapsed * 1000, 2)
+                headers = MutableHeaders(scope=message)
+                headers["X-Process-Time"] = f"{elapsed:.4f}"
+                headers["Server-Timing"] = f"total;dur={ms}"
+                log = logger.warning if ms > 200 else logger.debug
+                log(
+                    "%s: %s %s - %sms (Status: %s)",
+                    "Slow request detected" if ms > 200 else "Request completed",
+                    scope["method"],
+                    scope["path"],
+                    ms,
+                    message["status"],
+                )
+            await send(message)
 
-        process_time = time.perf_counter() - start_time
-        process_time_ms = round(process_time * 1000, 2)
-
-        # Inject standard latency observability headers
-        response.headers["X-Process-Time"] = f"{process_time:.4f}"
-        response.headers["Server-Timing"] = f"total;dur={process_time_ms}"
-
-        path = request.url.path
-        if process_time_ms > 200:
-            logger.warning(
-                f"Slow request detected: {request.method} {path} - {process_time_ms}ms "
-                f"(Status: {response.status_code})"
-            )
-        else:
-            logger.debug(
-                f"Request completed: {request.method} {path} - {process_time_ms}ms "
-                f"(Status: {response.status_code})"
-            )
-
-        return response
-
+        await self.app(scope, receive, send_timed)

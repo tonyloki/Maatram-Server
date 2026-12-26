@@ -9,11 +9,9 @@ import {
   Sparkles,
   Search,
   ArrowRight,
-  Flame,
   Palette,
   Award,
 } from "lucide-react";
-import { Logo } from "@/components/ui/logo";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, KpiCard } from "@/components/ui/card";

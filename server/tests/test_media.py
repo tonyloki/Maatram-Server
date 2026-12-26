@@ -2,9 +2,11 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.security import get_password_hash
@@ -124,7 +126,7 @@ async def test_media_validation_format_and_size(
 
 @pytest.mark.asyncio
 async def test_media_asset_registration_and_bola(
-    client: AsyncClient, async_db: AsyncSession
+    monkeypatch: pytest.MonkeyPatch, client: AsyncClient, async_db: AsyncSession
 ) -> None:
     """Verify media asset registration, path validation, URL integrity, and BOLA deletion protection."""
     user_a, _ = await create_test_user(async_db, role="VOLUNTEER")
@@ -210,6 +212,8 @@ async def test_media_asset_registration_and_bola(
     assert re_register_res.status_code in (200, 201)
     assert re_register_res.json()["id"] == asset_id
 
+    destroy = AsyncMock(side_effect=[False, True])
+    monkeypatch.setattr(cloudinary_client, "destroy_asset", destroy)
     # 6. User B attempts to delete User A's asset -> 403 Forbidden
     del_forbidden = await client.delete(
         f"/api/v1/media/assets/{asset_id}",
@@ -217,12 +221,42 @@ async def test_media_asset_registration_and_bola(
     )
     assert del_forbidden.status_code == 403
 
-    # 7. User A deletes own asset -> 200 OK
+    destroy.assert_not_awaited()
+    failed = await client.delete(f"/api/v1/media/assets/{asset_id}", headers=headers_a)
+    assert failed.status_code == 502
+    assert destroy.await_args.kwargs["resource_type"] == "image"
+
+    # A provider outage leaves the record available for a retry.
     del_ok = await client.delete(
         f"/api/v1/media/assets/{asset_id}",
         headers=headers_a,
     )
     assert del_ok.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_interrupted_pdf_deletion_recovers(
+    async_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services.media_service import media_service
+
+    owner, _ = await create_test_user(async_db, role="VOLUNTEER")
+    asset = MediaAsset(
+        public_id="test/consent.pdf",
+        secure_url="https://example.org/consent.pdf",
+        asset_type="PARENTAL_CONSENT",
+        format="PDF",
+        byte_size=300,
+        uploaded_by_user_id=owner.id,
+        delete_requested_at=datetime.now(UTC) - timedelta(minutes=10),
+    )
+    async_db.add(asset)
+    await async_db.commit()
+    destroy = AsyncMock(return_value=True)
+    monkeypatch.setattr(cloudinary_client, "destroy_asset", destroy)
+    await media_service.recover_deletions(async_db)
+    destroy.assert_awaited_once_with("test/consent.pdf", resource_type="raw")
+    assert await async_db.get(MediaAsset, asset.id) is None
 
 
 @pytest.mark.asyncio
@@ -295,6 +329,16 @@ async def test_event_photo_gallery_and_media_consent(
     assert res_rejected.status_code == 400
     assert "media usage" in res_rejected.text.lower()
 
+    from src.models.media import EventPhoto
+
+    legacy = EventPhoto(event_id=event.id, media_asset_id=asset.id, caption="Volunteers at Summit")
+    async_db.add(legacy)
+    await async_db.commit()
+    url = f"/api/v1/events/{event.id}/photos"
+    assert (await client.get(url, headers=headers)).json()["total"] == 0
+    missing = await client.post(url, json={"media_asset_id": str(asset.id)}, headers=headers)
+    assert missing.status_code == 422
+
     # 2. Admin tags consented volunteer -> succeeds!
     res_ok = await client.post(
         f"/api/v1/events/{event.id}/photos",
@@ -308,11 +352,34 @@ async def test_event_photo_gallery_and_media_consent(
     )
     assert res_ok.status_code == 201
 
+    assert res_ok.json()["id"] == str(legacy.id)
+    removed = await client.post(
+        url, json={"media_asset_id": str(asset.id), "tagged_volunteer_ids": []}, headers=headers
+    )
+    assert removed.status_code == 409
+
+    volunteer_token = await get_token(client, vol_consented.email)
+    volunteer_headers = {"Authorization": f"Bearer {volunteer_token}"}
+    event.status = "DRAFT"
+    await async_db.commit()
+    assert (await client.get(url, headers=volunteer_headers)).status_code == 404
+    event.status = "PUBLISHED"
+    await async_db.commit()
+    assert (await client.get(url, headers=volunteer_headers)).json()["total"] == 1
+
     # 3. Retrieve event gallery
     gal_res = await client.get(f"/api/v1/events/{event.id}/photos", headers=headers)
     assert gal_res.status_code == 200
     assert gal_res.json()["total"] == 1
     assert gal_res.json()["photos"][0]["caption"] == "Volunteers at Summit"
+    await async_db.execute(
+        update(ConsentRecord)
+        .where(ConsentRecord.volunteer_profile_id == prof_consented.id)
+        .values(media_usage=False)
+    )
+    await async_db.commit()
+    hidden = await client.get(f"/api/v1/events/{event.id}/photos", headers=headers)
+    assert hidden.json()["total"] == 0
 
 
 @pytest.mark.asyncio

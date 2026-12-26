@@ -124,6 +124,9 @@ class OutboxWorker:
     async def process_job(self, db: AsyncSession, job: CommunicationJob) -> bool:
         """Process an individual claimed job and record delivery audit log with ownership verification."""
         now = datetime.now(UTC)
+        if job.status != "PROCESSING" or job.worker_id != self.worker_id:
+            return False
+        attempt = job.attempts
         success = False
         permanent_failure = False
         provider = (
@@ -177,11 +180,6 @@ class OutboxWorker:
                     permanent_failure = True
                     if not error_msg:
                         error_msg = "Invalid or unregistered FCM device token"
-                    await db.execute(
-                        update(DeviceToken)
-                        .where(DeviceToken.fcm_token == job.recipient)
-                        .values(is_active=False)
-                    )
             else:
                 error_msg = f"Unsupported channel: {job.channel}"
 
@@ -191,7 +189,10 @@ class OutboxWorker:
 
         # Ownership-aware check: Lock current row in DB and verify this worker still holds the lease
         current_stmt = (
-            select(CommunicationJob).where(CommunicationJob.id == job.id).with_for_update()
+            select(CommunicationJob)
+            .where(CommunicationJob.id == job.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         current_job = (await db.execute(current_stmt)).scalar_one_or_none()
         if not current_job:
@@ -200,7 +201,11 @@ class OutboxWorker:
             )
             return False
 
-        if current_job.worker_id != self.worker_id or current_job.status != "PROCESSING":
+        if (
+            current_job.worker_id != self.worker_id
+            or current_job.status != "PROCESSING"
+            or current_job.attempts != attempt
+        ):
             logger.warning(
                 "Worker %s lost lease ownership for job %s (current worker=%s, status=%s). Aborting outcome update.",
                 self.worker_id,
@@ -209,6 +214,14 @@ class OutboxWorker:
                 current_job.status,
             )
             return False
+
+        now = datetime.now(UTC)
+        if permanent_failure:
+            await db.execute(
+                update(DeviceToken)
+                .where(DeviceToken.fcm_token == current_job.recipient)
+                .values(is_active=False)
+            )
 
         # Update job outcome on verified owned record
         if success:
@@ -263,19 +276,18 @@ class OutboxWorker:
         return success
 
     async def process_batch(self, db: AsyncSession, batch_size: int = 10) -> int:
-        """Claim and process a batch of outbox jobs atomically."""
-        jobs = await self.claim_batch(db, batch_size=batch_size)
-        if not jobs:
-            return 0
-
-        success_count = 0
-        for job in jobs:
-            ok = await self.process_job(db, job)
-            if ok:
-                success_count += 1
-
-        await db.commit()
-        return len(jobs)
+        """Commit each lease before delivery, then commit its outcome and log together."""
+        processed = 0
+        for _ in range(batch_size):
+            # Claim only the next message so slow delivery cannot consume later leases.
+            jobs = await self.claim_batch(db, batch_size=1)
+            await db.commit()
+            if not jobs:
+                break
+            await self.process_job(db, jobs[0])
+            await db.commit()
+            processed += 1
+        return processed
 
     async def recover_expired_leases(
         self, db: AsyncSession, lease_timeout_seconds: int | None = None

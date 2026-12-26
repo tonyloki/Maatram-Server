@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { format } from "date-fns";
@@ -20,6 +20,7 @@ import {
   AlertCircle,
   RefreshCw,
 } from "lucide-react";
+import { eventPresentation } from "@/lib/event-presentation";
 import { apiClient } from "@/lib/api-client";
 import { useYearFilter } from "@/lib/year-filter-context";
 import { EventItem, EventListResponse } from "@/types";
@@ -29,14 +30,12 @@ interface DisplayEvent {
   title: string;
   description: string;
   category: string;
-  categoryKey: string;
   categoryBadgeClass: string;
   dateStr: string;
   timeStr: string;
   location: string;
   imageSrc: string;
-  startTime: Date | null;
-  capacity?: number;
+  availableSpots?: number;
   mode: string;
 }
 
@@ -47,6 +46,8 @@ const CATEGORIES = [
   { id: "BGV", label: "BGV Support", icon: ShieldCheck },
   { id: "ADMISSIONS", label: "Admissions", icon: GraduationCap },
   { id: "PANEL_INTERVIEW", label: "Panel Interview", icon: Users },
+  { id: "CAREER_GUIDANCE", label: "Career Guidance", icon: GraduationCap },
+  { id: "OTHER", label: "Other", icon: LayoutGrid },
 ];
 
 export default function VolunteerEventsPage() {
@@ -61,25 +62,55 @@ export default function VolunteerEventsPage() {
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [sortBy, setSortBy] = useState<"SOONEST" | "RECENT">("SOONEST");
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const res = await apiClient.get<EventListResponse>("/events", {
-        params: { page: 1, limit: 100, cycle_year: selectedYear },
-      });
-      setEvents(res.data.items || []);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Unable to load events at this time.";
-      setError(msg);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [selectedYear]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [refresh, setRefresh] = useState(0);
+  const loadData = () => setRefresh((value) => value + 1);
+  const [pageYear, setPageYear] = useState(selectedYear);
+  if (pageYear !== selectedYear) {
+    setPageYear(selectedYear);
+    setPage(1);
+  }
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = async () => {
+      try {
+        const res = await apiClient.get<EventListResponse>("/events", {
+          signal,
+          forceFresh: true,
+          params: {
+            page, limit: 12, cycle_year: selectedYear,
+            ...(selectedCategory !== "ALL" ? { category: selectedCategory } : {}),
+            ...(searchQuery.trim() ? { search: searchQuery.trim() } : {}),
+            latest_first: sortBy === "RECENT",
+          },
+        });
+        if (signal.aborted) return;
+        const pages = Math.max(1, res.data.total_pages);
+        if (page > pages) {
+          setPage(pages);
+          return;
+        }
+        setEvents(res.data.items);
+        setTotalPages(pages);
+      } catch (err) {
+        if (!signal.aborted) setError(err instanceof Error ? err.message : "Unable to load events.");
+      } finally {
+        if (!signal.aborted) setIsLoading(false);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      setError(null);
+      setIsLoading(true);
+      void load();
+    }, searchQuery.trim() ? 250 : 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [page, selectedYear, searchQuery, selectedCategory, sortBy, refresh]);
 
   const toggleBookmark = (eventId: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -98,85 +129,25 @@ export default function VolunteerEventsPage() {
       const startDate = evt.start_time ? new Date(evt.start_time) : null;
       const dateStr = startDate ? format(startDate, "d MMM yyyy") : "Upcoming";
       const timeStr = startDate ? format(startDate, "h:mm a") : "";
-      const cat = (evt.category || "").toUpperCase();
-
-      let categoryLabel = "Volunteering";
-      let categoryKey = "ALL";
-      let badgeClass = "bg-gray-100 text-gray-800";
-      let imageSrc = "/assets/maatram/photography/school-visit.jpg";
-
-      if (cat.includes("SCHOOL")) {
-        categoryLabel = "School Visit";
-        categoryKey = "SCHOOL_VISIT";
-        badgeClass = "bg-[#FEF3C7] text-[#92400E]";
-        imageSrc = "/assets/maatram/photography/school-visit.jpg";
-      } else if (cat.includes("MOCK")) {
-        categoryLabel = "Mock Interview";
-        categoryKey = "MOCK_INTERVIEW";
-        badgeClass = "bg-[#E0F2FE] text-[#0369A1]";
-        imageSrc = "/assets/maatram/photography/mock-interview.jpg";
-      } else if (cat.includes("BGV") || cat.includes("VERIF")) {
-        categoryLabel = "BGV Support";
-        categoryKey = "BGV";
-        badgeClass = "bg-[#EDE9FE] text-[#6D28D9]";
-        imageSrc = "/assets/maatram/photography/bgv-support.jpg";
-      } else if (cat.includes("ADMISSION")) {
-        categoryLabel = "Admissions";
-        categoryKey = "ADMISSIONS";
-        badgeClass = "bg-[#FFEDD5] text-[#C2410C]";
-        imageSrc = "/assets/maatram/photography/admissions-guidance.jpg";
-      } else if (cat.includes("PANEL")) {
-        categoryLabel = "Panel Interview";
-        categoryKey = "PANEL_INTERVIEW";
-        badgeClass = "bg-[#DCFCE7] text-[#166534]";
-        imageSrc = "/assets/maatram/photography/panel-interview.jpg";
-      }
+      const { label, imageSrc, badgeClass } = eventPresentation(evt.category);
 
       return {
         id: evt.id,
         title: evt.title,
         description: evt.description || "Contribute your time and expertise to empower deserving students.",
-        category: categoryLabel,
-        categoryKey,
+        category: label,
         categoryBadgeClass: badgeClass,
         dateStr,
         timeStr,
         location: evt.mode === "ONLINE" ? "Online" : evt.location || "Tamil Nadu",
         imageSrc,
-        startTime: startDate,
-        capacity: evt.capacity,
+        availableSpots: evt.available_spots,
         mode: evt.mode,
       };
     });
 
-    // Filtering
-    const filtered = list.filter((item) => {
-      // Category filter
-      if (selectedCategory !== "ALL" && item.categoryKey !== selectedCategory) {
-        return false;
-      }
-      // Search query filter
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchTitle = item.title.toLowerCase().includes(q);
-        const matchDesc = item.description.toLowerCase().includes(q);
-        const matchLoc = item.location.toLowerCase().includes(q);
-        const matchCat = item.category.toLowerCase().includes(q);
-        return matchTitle || matchDesc || matchLoc || matchCat;
-      }
-      return true;
-    });
-
-    // Sorting
-    return filtered.sort((a, b) => {
-      const timeA = a.startTime ? a.startTime.getTime() : 0;
-      const timeB = b.startTime ? b.startTime.getTime() : 0;
-      if (sortBy === "SOONEST") {
-        return timeA - timeB;
-      }
-      return timeB - timeA;
-    });
-  }, [events, selectedCategory, searchQuery, sortBy]);
+    return list;
+  }, [events]);
 
   return (
     <div className="space-y-6 sm:space-y-7 animate-in fade-in-50 duration-300 pb-10 overflow-x-hidden min-w-0 max-w-full">
@@ -238,7 +209,7 @@ export default function VolunteerEventsPage() {
             type="text"
             placeholder="Search events (e.g. school visit, mock interview, Chennai...)"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => { setPage(1); setSearchQuery(e.target.value); }}
             className="w-full bg-transparent text-xs sm:text-sm text-[#1F2421] placeholder-gray-400 focus:outline-none font-medium"
           />
         </div>
@@ -261,7 +232,7 @@ export default function VolunteerEventsPage() {
             return (
               <button
                 key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
+                onClick={() => { setPage(1); setSelectedCategory(cat.id); }}
                 className={`px-4 py-2 rounded-full text-xs transition-all flex items-center gap-1.5 whitespace-nowrap ${
                   isActive
                     ? "bg-[#F5B817] text-[#1F2421] font-extrabold shadow-2xs"
@@ -279,7 +250,7 @@ export default function VolunteerEventsPage() {
           <div className="relative">
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as "RECENT" | "SOONEST")}
+              onChange={(e) => { setPage(1); setSortBy(e.target.value as "RECENT" | "SOONEST"); }}
               className="appearance-none bg-white border border-gray-200/90 text-xs font-semibold text-[#1F2421] pl-3 pr-8 py-2 rounded-xl shadow-2xs focus:outline-none cursor-pointer"
             >
               <option value="SOONEST">Sort by: Happening Soonest</option>
@@ -345,6 +316,7 @@ export default function VolunteerEventsPage() {
               </p>
               <button
                 onClick={() => {
+                  setPage(1);
                   setSearchQuery("");
                   setSelectedCategory("ALL");
                 }}
@@ -417,6 +389,9 @@ export default function VolunteerEventsPage() {
                     <span className="text-[10px] text-gray-500 font-medium uppercase tracking-wider bg-gray-100 px-2 py-0.5 rounded-md">
                       {evt.mode}
                     </span>
+                    {evt.availableSpots != null && (
+                      <span className="text-xs text-gray-600">{evt.availableSpots} spots available</span>
+                    )}
                   </div>
                 </div>
 
@@ -426,6 +401,7 @@ export default function VolunteerEventsPage() {
                     type="button"
                     onClick={(e) => toggleBookmark(evt.id, e)}
                     className="p-1 text-gray-400 hover:text-[#1F2421] transition-colors self-end"
+                    aria-pressed={isBookmarked}
                     title={isBookmarked ? "Remove Bookmark" : "Bookmark Event"}
                   >
                     <Bookmark
@@ -447,6 +423,15 @@ export default function VolunteerEventsPage() {
             );
           })}
         </div>
+      )}
+      {!isLoading && !error && totalPages > 1 && (
+        <nav aria-label="Event pages" className="mt-6 flex items-center justify-center gap-4 text-sm font-semibold">
+          <button className="rounded-lg border px-4 py-2 disabled:opacity-40" disabled={page === 1}
+            onClick={() => setPage(page - 1)}>Previous</button>
+          <span aria-live="polite">Page {page} of {totalPages}</span>
+          <button className="rounded-lg border px-4 py-2 disabled:opacity-40" disabled={page >= totalPages}
+            onClick={() => setPage(page + 1)}>Next</button>
+        </nav>
       )}
     </div>
   );

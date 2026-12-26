@@ -103,7 +103,7 @@ function invalidateCacheForMutation(endpoint: string): void {
   } else if (norm.startsWith("/attendance")) {
     invalidateMatchingCache(["/attendance", "/gamification", "/admin/dashboard"]);
   } else if (norm.startsWith("/consent")) {
-    invalidateMatchingCache(["/consent", "/volunteers"]);
+    invalidateMatchingCache(["/consent", "/volunteers", "/gamification"]);
   } else if (norm.startsWith("/volunteers")) {
     invalidateMatchingCache(["/volunteers", "/users/me"]);
   } else if (norm.startsWith("/gamification") || norm.startsWith("/admin/achievements")) {
@@ -168,7 +168,7 @@ export async function apiClient<T>(endpoint: string, options: ApiRequestOptions 
   const method = (options.method || "GET").toUpperCase();
   const isGet = method === "GET";
   const shouldDedupeAndCache =
-    isGet && !options.skipCache && !options.forceFresh && !options.signal;
+    isGet && !endpoint.includes("/leaderboard") && !endpoint.includes("/photos") && !options.skipCache && !options.forceFresh && !options.signal;
 
   const authKey = options.bearerTokenOverride || inMemoryAccessToken || "anon";
   const cacheKey = `${endpoint}::${JSON.stringify(options.params || {})}::${authKey}`;
@@ -310,15 +310,20 @@ export async function apiClient<T>(endpoint: string, options: ApiRequestOptions 
 
     if (!response.ok) {
       let errorData: unknown;
+      const rawText = await response.text();
       try {
-        errorData = await response.json();
+        errorData = rawText ? JSON.parse(rawText) : null;
       } catch {
-        errorData = await response.text();
+        errorData = rawText;
       }
       const message =
         typeof errorData === "object" && errorData && "message" in errorData
           ? String((errorData as { message: unknown }).message)
-          : `Request failed with status ${response.status}`;
+          : typeof errorData === "object" && errorData && "detail" in errorData
+            ? String((errorData as { detail: unknown }).detail)
+            : typeof errorData === "string" && errorData.trim()
+              ? errorData.slice(0, 200)
+              : `Request failed with status ${response.status}`;
 
       throw new ApiError(response.status, message, errorData);
     }

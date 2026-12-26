@@ -9,9 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.conftest import TestingSessionLocal
-from src.core.database import get_db
-from src.core.security import create_access_token, get_password_hash
+from src.core.security import get_password_hash
 from src.main import app
 from src.models.events import Event, EventRegistration
 from src.models.users import User

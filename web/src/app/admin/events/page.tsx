@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import { eventCategoryOptions } from "@/lib/event-presentation";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -31,39 +32,58 @@ export default function AdminEventsPage() {
   const [search, setSearch] = useState("");
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
-  const fetchEvents = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const params = new URLSearchParams();
-      if (statusFilter !== "ALL") params.append("status", statusFilter);
-      if (categoryFilter !== "ALL") params.append("category", categoryFilter);
-      if (search.trim()) params.append("search", search.trim());
-      params.append("cycle_year", String(selectedYear));
-      params.append("page", "1");
-      params.append("limit", "50");
-
-      const res = await apiClient.get<EventListResponse>(`/events?${params.toString()}`);
-      setEvents(res.data.items || []);
-      setTotal(res.data.total || 0);
-    } catch (err: unknown) {
-      const e = err as { message?: string };
-      setError(e.message || "Failed to load events.");
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter, categoryFilter, search, selectedYear]);
+  const [refresh, setRefresh] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+  const pageCount = Math.ceil(total / pageSize);
 
   useEffect(() => {
-    void fetchEvents();
-  }, [fetchEvents]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function fetchEvents() {
+      try {
+        setLoading(true);
+        setError(null);
+        const params = new URLSearchParams();
+        if (statusFilter !== "ALL") params.append("status", statusFilter);
+        if (categoryFilter !== "ALL") params.append("category", categoryFilter);
+        if (search.trim()) params.append("search", search.trim());
+        params.append("cycle_year", String(selectedYear));
+        params.append("page", String(page));
+        params.append("limit", String(pageSize));
+
+        const res = await apiClient.get<EventListResponse>(
+          `/events?${params.toString()}`, { signal }
+        );
+        if (signal.aborted) return;
+        const lastPage = Math.max(1, Math.ceil(res.data.total / pageSize));
+        if (page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
+        setEvents(res.data.items || []);
+        setTotal(res.data.total || 0);
+      } catch (err: unknown) {
+        if (signal.aborted) return;
+        const e = err as { message?: string };
+        setError(e.message || "Failed to load events.");
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }
+    const timer = window.setTimeout(fetchEvents, search.trim() ? 250 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [statusFilter, categoryFilter, search, selectedYear, page, refresh]);
 
   const handlePublish = async (id: string, e: React.MouseEvent) => {
     e.preventDefault();
     try {
       setActionLoadingId(id);
       await apiClient.post(`/events/${id}/publish`);
-      await fetchEvents();
+      setRefresh((value) => value + 1);
     } catch (err: unknown) {
       const errorObj = err as { message?: string };
       alert(errorObj.message || "Failed to publish event.");
@@ -77,7 +97,7 @@ export default function AdminEventsPage() {
     try {
       setActionLoadingId(id);
       await apiClient.post(`/events/${id}/close-registration`);
-      await fetchEvents();
+      setRefresh((value) => value + 1);
     } catch (err: unknown) {
       const errorObj = err as { message?: string };
       alert(errorObj.message || "Failed to close registration.");
@@ -117,7 +137,7 @@ export default function AdminEventsPage() {
               <button
                 key={st}
                 type="button"
-                onClick={() => setStatusFilter(st)}
+                onClick={() => { setPage(1); setStatusFilter(st); }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
                   statusFilter === st
                     ? "bg-[#F5B817] text-[#1F2421] shadow-xs"
@@ -138,7 +158,7 @@ export default function AdminEventsPage() {
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setPage(1); setSearch(e.target.value); }}
               placeholder="Search event title or location..."
               className="w-full text-xs pl-9 pr-3 py-2 bg-stone-50 border border-stone-300 rounded-lg text-charcoal-900 focus:outline-hidden focus:ring-2 focus:ring-[#F5B817]"
             />
@@ -151,21 +171,19 @@ export default function AdminEventsPage() {
           <Filter className="w-3.5 h-3.5 text-stone-400 shrink-0" />
           <span className="font-semibold text-charcoal-500">Category:</span>
           <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-            {(["ALL", "SCHOOL_VISIT", "MOCK_INTERVIEW", "BGV_SUPPORT", "CAREER_GUIDANCE", "OTHER"] as const).map(
-              (cat) => (
+            {[{ value: "ALL", label: "All Categories" }, ...eventCategoryOptions].map(
+              ({ value: cat, label }) => (
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategoryFilter(cat)}
+                  onClick={() => { setPage(1); setCategoryFilter(cat); }}
                   className={`px-2.5 py-1 rounded text-[11px] font-medium transition ${
                     categoryFilter === cat
                       ? "bg-charcoal-900 text-white"
                       : "bg-stone-100 text-charcoal-600 hover:bg-stone-200"
                   }`}
                 >
-                  {cat === "ALL"
-                    ? "All Categories"
-                    : cat.replace("_", " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}
+                  {label}
                 </button>
               )
             )}
@@ -314,6 +332,17 @@ export default function AdminEventsPage() {
             );
           })}
         </div>
+      )}
+      {!error && pageCount > 1 && (
+        <nav aria-label="Event pages" className="flex items-center justify-center gap-4 text-sm">
+          <button type="button" disabled={loading || page === 1}
+            className="rounded-lg border px-3 py-2 disabled:opacity-40"
+            onClick={() => setPage(page - 1)}>Previous</button>
+          <span aria-live="polite">Page {page} of {pageCount}</span>
+          <button type="button" disabled={loading || page >= pageCount}
+            className="rounded-lg border px-3 py-2 disabled:opacity-40"
+            onClick={() => setPage(page + 1)}>Next</button>
+        </nav>
       )}
     </div>
   );

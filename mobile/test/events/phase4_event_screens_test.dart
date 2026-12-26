@@ -120,7 +120,8 @@ void main() {
         checkInTime: DateTime(2026, 11, 26, 9, 30),
         checkOutTime: DateTime(2026, 11, 26, 14, 0),
         hoursCredited: 4.5,
-        status: 'VERIFIED',
+        pointsEarned: 10.75,
+        status: 'COMPLETED',
       );
 
       await tester.pumpWidget(
@@ -134,8 +135,8 @@ void main() {
       expect(find.text('Activity Details'), findsOneWidget);
       expect(
           find.text('School Visit - Government High School'), findsOneWidget);
-      expect(find.text('4.5 hrs'), findsOneWidget);
-      expect(find.text('+19 pts'), findsOneWidget);
+      expect(find.text('4.50 hrs'), findsOneWidget);
+      expect(find.text('+10.75 pts'), findsOneWidget);
 
       // Verify governance compliant certificate disclaimer
       expect(find.text('Participation Certificate'), findsOneWidget);

@@ -65,6 +65,15 @@ export function UpcomingParticipationCard({
   registrations,
   isLoading,
 }: UpcomingParticipationCardProps) {
+  const [now] = React.useState(() => Date.now());
+  const upcomingRegistrations = (registrations || []).filter((reg) => {
+    if (reg.status === "WITHDRAWN" || reg.status === "DECLINED" || reg.status === "NOT_SELECTED") {
+      return false;
+    }
+    const startTime = reg.event?.start_time ? new Date(reg.event.start_time).getTime() : null;
+    return startTime === null || startTime >= now;
+  });
+
   return (
     <div className="space-y-4">
       {/* Header */}
@@ -88,7 +97,7 @@ export function UpcomingParticipationCard({
           <div className="w-48 h-5 bg-gray-100 rounded mx-auto" />
           <div className="w-64 h-4 bg-gray-100 rounded mx-auto" />
         </div>
-      ) : registrations.length === 0 ? (
+      ) : upcomingRegistrations.length === 0 ? (
         /* Empty State Matching Reference Dashboard.jpeg */
         <div className="bg-white rounded-2xl p-6 sm:p-8 border border-[#EFECE6] shadow-xs text-center flex flex-col items-center justify-center">
           <div className="w-32 h-24 relative mb-2">
@@ -118,7 +127,7 @@ export function UpcomingParticipationCard({
       ) : (
         /* List of Upcoming Registrations */
         <div className="space-y-3">
-          {registrations.map((reg) => {
+          {upcomingRegistrations.map((reg) => {
             const event = reg.event;
             const startDate = event?.start_time ? new Date(event.start_time) : null;
             const dateStr = startDate ? format(startDate, "d MMM yyyy") : "Upcoming";

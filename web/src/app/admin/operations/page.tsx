@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useCallback, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -242,12 +243,8 @@ export default function AdminOperationsPage() {
     }
   }, [authLoading, isAdmin, viewMode, statusFilter, channelFilter, page, limit]);
 
-  useEffect(() => {
-    if (!authLoading && isAdmin) {
-      fetchOperationalSummary();
-      fetchJobs();
-    }
-  }, [authLoading, isAdmin, fetchOperationalSummary, fetchJobs]);
+  usePageLoad(fetchOperationalSummary, !authLoading && isAdmin);
+  usePageLoad(fetchJobs, !authLoading && isAdmin);
 
   const handleRetryConfirm = async () => {
     if (!confirmRetryJob || retryingJobId) return;

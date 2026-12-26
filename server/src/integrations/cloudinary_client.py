@@ -4,6 +4,8 @@ import hashlib
 import time
 from typing import Any
 
+import httpx
+
 from src.core.config import settings
 from src.core.exceptions import DomainException
 from src.core.logging import get_logger
@@ -158,10 +160,53 @@ class CloudinaryClient:
             "folder": folder,
         }
 
-    async def destroy_asset(self, public_id: str) -> bool:
-        """Call Cloudinary destroy API or mock removal."""
-        logger.info("Cloudinary asset destroy requested: %s", public_id)
-        return True
+    async def destroy_asset(self, public_id: str, resource_type: str = "image") -> bool:
+        """Delete an asset from Cloudinary using the signed destroy endpoint.
+
+        Returns True only when Cloudinary confirms deletion ('ok' or 'not found').
+        Returns False when credentials are missing or the remote call fails.
+        """
+        if not public_id:
+            return False
+        if not (self.cloud_name and self.api_key and self.api_secret):
+            logger.error(
+                "Cloudinary destroy aborted for '%s': missing Cloudinary credentials.", public_id
+            )
+            return False
+
+        timestamp = int(time.time())
+        params_to_sign = {"public_id": public_id, "timestamp": timestamp}
+        signature = self.generate_signature(params_to_sign, algorithm="sha256")
+        url = f"https://api.cloudinary.com/v1_1/{self.cloud_name}/{resource_type}/destroy"
+        payload = {
+            "public_id": public_id,
+            "api_key": self.api_key,
+            "timestamp": timestamp,
+            "signature": signature,
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.post(url, data=payload)
+            if response.status_code != 200:
+                logger.error(
+                    "Cloudinary destroy failed for '%s': HTTP %s %s",
+                    public_id,
+                    response.status_code,
+                    response.text[:200],
+                )
+                return False
+            result = response.json().get("result")
+            if result in ("ok", "not found"):
+                logger.info("Cloudinary asset destroyed (%s): %s", result, public_id)
+                return True
+            logger.error(
+                "Cloudinary destroy returned unexpected result '%s' for '%s'", result, public_id
+            )
+            return False
+        except Exception as exc:
+            logger.exception("Cloudinary destroy error for '%s': %s", public_id, exc)
+            return False
 
 
 cloudinary_client = CloudinaryClient()

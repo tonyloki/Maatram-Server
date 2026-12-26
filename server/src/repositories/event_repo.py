@@ -76,7 +76,8 @@ class EventRepository:
         limit: int = 20,
         include_drafts: bool = False,
         published_only: bool = False,
-    ) -> tuple[list[Event], int]:
+        latest_first: bool = False,
+    ) -> tuple[list[Event], int, dict[uuid.UUID, dict[str, int]]]:
         """List events with multi-field filtering and pagination."""
         stmt = select(Event)
 
@@ -108,17 +109,44 @@ class EventRepository:
                 )
             )
 
-        # Count total matching
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total_res = await db.execute(count_stmt)
-        total = total_res.scalar() or 0
-
-        # Paginate results ordered by start_time
-        stmt = stmt.order_by(Event.start_time.asc()).offset(skip).limit(limit)
-        result = await db.execute(stmt)
-        items = list(result.scalars().all())
-
-        return items, total
+        # Page before joining registrations so capacity and totals share one snapshot.
+        order = Event.start_time.desc() if latest_first else Event.start_time.asc()
+        page = (
+            stmt.with_only_columns(Event.id, func.count().over().label("total"))
+            .order_by(order, Event.id)
+            .offset(skip)
+            .limit(limit)
+            .cte("event_page")
+        )
+        reg = EventRegistration
+        counts = (
+            select(
+                reg.event_id,
+                func.count().filter(reg.status.in_(("SELECTED", "SUBSCRIBED"))).label("registered"),
+                func.count().filter(reg.status == "SELECTED").label("selected"),
+            )
+            .join(page, page.c.id == reg.event_id)
+            .group_by(reg.event_id)
+            .subquery()
+        )
+        query = (
+            select(Event, page.c.total, counts.c.registered, counts.c.selected)
+            .join(page, page.c.id == Event.id)
+            .outerjoin(counts, counts.c.event_id == Event.id)
+            .order_by(order, Event.id)
+        )
+        rows = (await db.execute(query)).all()
+        total = int(rows[0].total) if rows else 0
+        if not rows and skip:
+            total = int(await db.scalar(stmt.with_only_columns(func.count(Event.id))) or 0)
+        return (
+            [row[0] for row in rows],
+            total,
+            {
+                row[0].id: {"registered": row.registered or 0, "selected": row.selected or 0}
+                for row in rows
+            },
+        )
 
     async def update(self, db: AsyncSession, event: Event, data: dict[str, Any]) -> Event:
         """Update mutable fields on an event record."""

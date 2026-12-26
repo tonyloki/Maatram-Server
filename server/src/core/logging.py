@@ -41,6 +41,7 @@ def setup_logging() -> None:
         root_logger.handlers = [handler]
 
     # Suppress overly chatty third-party loggers
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").setLevel(logging.INFO)
     logging.getLogger("sqlalchemy.engine").setLevel(
         logging.WARNING if not settings.DEBUG else logging.INFO

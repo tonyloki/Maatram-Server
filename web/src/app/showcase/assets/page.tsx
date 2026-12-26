@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import React, { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Shield } from "lucide-react";
@@ -45,7 +46,10 @@ function AssetPreviewCard({
         />
         {/* Actual Rendered Asset */}
         <div className="relative z-10 max-h-40 max-w-full flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
-          <img
+          <Image
+            width={160}
+            height={160}
+            unoptimized
             src={path}
             alt={title}
             className="max-h-36 max-w-full object-contain"
@@ -659,7 +663,7 @@ export default function AssetGalleryShowcasePage() {
             {/* Sample 1: Leaderboard Podium Celebration Composition */}
             <Card className="relative overflow-hidden p-6 space-y-6 bg-gradient-to-b from-[#FFFDF5] to-[#FAF8F5] border-[#EFECE6]">
               <div className="absolute top-0 right-0 w-64 h-64 pointer-events-none opacity-40">
-                <img src="/assets/maatram/decorations/celebratory-confetti.svg" alt="" className="w-full h-full object-contain" />
+                <Image width={160} height={160} unoptimized src="/assets/maatram/decorations/celebratory-confetti.svg" alt="" className="w-full h-full object-contain" />
               </div>
 
               <div>
@@ -678,7 +682,10 @@ export default function AssetGalleryShowcasePage() {
                   <div className="w-16 h-16 rounded-full bg-white border-3 border-[#CBD5E1] shadow-md flex items-center justify-center font-bold text-sm text-[#475569] mb-[-12px] z-20">
                     BK
                   </div>
-                  <img
+                  <Image
+                    width={160}
+                    height={160}
+                    unoptimized
                     src="/assets/maatram/gamification/podium-rank-2-silver.svg"
                     alt="Rank 2 Silver"
                     className="w-28 h-auto"
@@ -690,7 +697,10 @@ export default function AssetGalleryShowcasePage() {
                 {/* 1st Place (Gold - Tallest & Laureled) */}
                 <div className="flex flex-col items-center z-10">
                   <div className="relative mb-[-16px] z-20">
-                    <img
+                    <Image
+                      width={160}
+                      height={160}
+                      unoptimized
                       src="/assets/maatram/gamification/laurel-wreath.svg"
                       alt="Laurel"
                       className="absolute inset-0 w-24 h-24 -top-3 -left-3 scale-110 pointer-events-none"
@@ -699,7 +709,10 @@ export default function AssetGalleryShowcasePage() {
                       AM
                     </div>
                   </div>
-                  <img
+                  <Image
+                    width={160}
+                    height={160}
+                    unoptimized
                     src="/assets/maatram/gamification/podium-rank-1-gold.svg"
                     alt="Rank 1 Gold"
                     className="w-36 h-auto"
@@ -713,7 +726,10 @@ export default function AssetGalleryShowcasePage() {
                   <div className="w-16 h-16 rounded-full bg-white border-3 border-[#FDBA74] shadow-md flex items-center justify-center font-bold text-sm text-[#9A3412] mb-[-12px] z-20">
                     DS
                   </div>
-                  <img
+                  <Image
+                    width={160}
+                    height={160}
+                    unoptimized
                     src="/assets/maatram/gamification/podium-rank-3-bronze.svg"
                     alt="Rank 3 Bronze"
                     className="w-28 h-auto"
@@ -736,7 +752,10 @@ export default function AssetGalleryShowcasePage() {
               </div>
 
               <div className="rounded-2xl overflow-hidden border border-[#EFECE6] shadow-xs">
-                <img
+                <Image
+                  width={160}
+                  height={160}
+                  unoptimized
                   src="/assets/maatram/illustrations/hero-volunteering-banner.svg"
                   alt="Panoramic Hero Banner"
                   className="w-full h-auto object-cover"

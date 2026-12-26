@@ -145,9 +145,10 @@ class Step3CategoryDetails extends ConsumerWidget {
                 const SizedBox(width: MaatramSpacing.md),
                 Expanded(
                   child: MaatramTextField(
-                    label: 'Maatram Reg No (Optional)',
+                    label: 'Maatram Reg No *',
                     hint: 'e.g. MAT-24-301',
                     initialValue: formState.studentMaatramRegNo,
+                    errorText: formState.errors['studentMaatramRegNo'],
                     onChanged: (val) =>
                         notifier.updateStudentDetails(maatramRegNo: val),
                   ),
@@ -170,9 +171,10 @@ class Step3CategoryDetails extends ConsumerWidget {
               children: [
                 Expanded(
                   child: MaatramTextField(
-                    label: 'Degree',
+                    label: 'Degree *',
                     hint: 'e.g. B.Tech / M.Sc',
                     initialValue: formState.alumniDegree,
+                    errorText: formState.errors['alumniDegree'],
                     onChanged: (val) =>
                         notifier.updateAlumniDetails(degree: val),
                   ),
@@ -197,6 +199,30 @@ class Step3CategoryDetails extends ConsumerWidget {
             const SizedBox(height: MaatramSpacing.md),
 
             MaatramTextField(
+              label: 'Department / Major *',
+              hint: 'e.g. Computer Science / Mechanical / ECE',
+              initialValue: formState.alumniDepartment,
+              errorText: formState.errors['alumniDepartment'],
+              onChanged: (val) =>
+                  notifier.updateAlumniDetails(department: val),
+            ),
+            const SizedBox(height: MaatramSpacing.md),
+
+            MaatramTextField(
+              label: 'Batch Year *',
+              hint: 'e.g. 2020',
+              keyboardType: TextInputType.number,
+              initialValue: formState.alumniBatchYear == 0
+                  ? ''
+                  : formState.alumniBatchYear.toString(),
+              errorText: formState.errors['alumniBatchYear'],
+              onChanged: (val) => notifier.updateAlumniDetails(
+                batchYear: int.tryParse(val.trim()) ?? 0,
+              ),
+            ),
+            const SizedBox(height: MaatramSpacing.md),
+
+            MaatramTextField(
               label: 'Current Organisation / Company *',
               hint: 'e.g. Infosys, TCS, Zoho, Self-employed',
               initialValue: formState.alumniOrganisation,
@@ -211,9 +237,10 @@ class Step3CategoryDetails extends ConsumerWidget {
                 Expanded(
                   flex: 3,
                   child: MaatramTextField(
-                    label: 'Job Role / Title',
+                    label: 'Job Role / Title *',
                     hint: 'e.g. Senior Software Engineer',
                     initialValue: formState.alumniJobRole,
+                    errorText: formState.errors['alumniJobRole'],
                     onChanged: (val) =>
                         notifier.updateAlumniDetails(jobRole: val),
                   ),
@@ -240,9 +267,10 @@ class Step3CategoryDetails extends ConsumerWidget {
             const SizedBox(height: MaatramSpacing.md),
 
             MaatramTextField(
-              label: 'Location / City',
+              label: 'Location / City *',
               hint: 'e.g. Chennai, Bengaluru, Coimbatore',
               initialValue: formState.alumniLocation,
+              errorText: formState.errors['alumniLocation'],
               onChanged: (val) => notifier.updateAlumniDetails(location: val),
             ),
           ] else ...[
@@ -287,9 +315,10 @@ class Step3CategoryDetails extends ConsumerWidget {
                 const SizedBox(width: MaatramSpacing.md),
                 Expanded(
                   child: MaatramTextField(
-                    label: 'Location / City',
+                    label: 'Location / City *',
                     hint: 'e.g. Chennai',
                     initialValue: formState.corporateLocation,
+                    errorText: formState.errors['corporateLocation'],
                     onChanged: (val) =>
                         notifier.updateCorporateDetails(location: val),
                   ),

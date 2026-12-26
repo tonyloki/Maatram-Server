@@ -23,12 +23,15 @@ class MockEventsRepository extends EventsRepository {
   Future<List<EventModel>> getEvents(
           {String? category,
           String? search,
+          int? cycleYear,
           int page = 1,
           int limit = 20}) async =>
       [];
 
   @override
-  Future<List<EventRegistrationModel>> getMyRegistrations() async => [];
+  Future<List<EventRegistrationModel>> getMyRegistrations(
+          {int? cycleYear}) async =>
+      [];
 
   @override
   Future<List<AttendanceModel>> getMyAttendance() async => [];
@@ -38,9 +41,13 @@ class MockLeaderboardRepository extends LeaderboardRepository {
   MockLeaderboardRepository() : super(apiClient: ApiClient());
 
   @override
-  Future<List<LeaderboardItemModel>> getLeaderboard(
-      {String category = 'overall'}) async {
-    return const [
+  Future<LeaderboardPageModel> getLeaderboard({
+    String category = 'overall',
+    int? cycleYear,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    const items = <LeaderboardItemModel>[
       LeaderboardItemModel(
           rank: 1,
           volunteerName: 'Priya S.',
@@ -51,6 +58,14 @@ class MockLeaderboardRepository extends LeaderboardRepository {
       LeaderboardItemModel(
           rank: 3, volunteerName: 'Meena R.', category: 'STUDENT', points: 910),
     ];
+    return LeaderboardPageModel(
+        cycleYear: cycleYear ?? DateTime.now().year,
+        category: category,
+        items: items,
+        total: items.length,
+        page: page,
+        pageSize: pageSize,
+        totalPages: items.isEmpty ? 0 : 1);
   }
 }
 

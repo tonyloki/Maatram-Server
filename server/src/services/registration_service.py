@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.cache import cache
 from src.core.config import settings
 from src.core.exceptions import (
     ConflictException,
@@ -259,6 +260,7 @@ class RegistrationService:
                         db, volunteer.id, trigger_source="EVENT_REGISTRATION_REACTIVATED"
                     )
                     await db.commit()
+                    await cache.invalidate_prefix("events:pub:")
                     # Reload with relations
                     reloaded = await registration_repository.get_by_id(db, existing.id)
                     assert reloaded is not None
@@ -312,6 +314,7 @@ class RegistrationService:
             )
 
             await db.commit()
+            await cache.invalidate_prefix("events:pub:")
             reloaded = await registration_repository.get_by_id(db, reg.id)
             assert reloaded is not None
             return self._build_response(reloaded)
@@ -392,6 +395,7 @@ class RegistrationService:
             )
 
         await db.commit()
+        await cache.invalidate_prefix("events:pub:")
 
         # Reload all
         all_results: list[RegistrationResponse] = []
@@ -477,6 +481,7 @@ class RegistrationService:
         )
 
         await db.commit()
+        await cache.invalidate_prefix("events:pub:")
         reloaded = await registration_repository.get_by_id(db, reg.id)
         assert reloaded is not None
         return self._build_response(reloaded)
@@ -546,6 +551,7 @@ class RegistrationService:
         )
 
         await db.commit()
+        await cache.invalidate_prefix("events:pub:")
         reloaded = await registration_repository.get_by_id(db, reg.id)
         assert reloaded is not None
         return self._build_response(reloaded)
@@ -614,6 +620,7 @@ class RegistrationService:
         )
 
         await db.commit()
+        await cache.invalidate_prefix("events:pub:")
         reloaded = await registration_repository.get_by_id(db, reg.id)
         assert reloaded is not None
         return self._build_response(reloaded)
@@ -661,6 +668,7 @@ class RegistrationService:
         )
 
         await db.commit()
+        await cache.invalidate_prefix("events:pub:")
         reloaded = await registration_repository.get_by_id(db, reg.id)
         assert reloaded is not None
         return self._build_response(reloaded)
@@ -703,6 +711,7 @@ class RegistrationService:
         db: AsyncSession,
         requesting_user_id: uuid.UUID,
         cycle_year: int | None = None,
+        upcoming_only: bool = False,
         page: int = 1,
         page_size: int = 20,
     ) -> RegistrationListResponse:
@@ -728,6 +737,7 @@ class RegistrationService:
             limit=page_size,
             start_after=start_after,
             start_before=start_before,
+            upcoming_only=upcoming_only,
         )
 
         total_pages = (total + page_size - 1) // page_size if total > 0 else 1

@@ -31,6 +31,8 @@ class VolunteerProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "volunteer_profiles"
 
+    availability: Mapped[str | None] = mapped_column(String(80))
+
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
@@ -159,6 +161,8 @@ class StudentProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "student_profiles"
 
+    skills: Mapped[list[str]] = mapped_column(CompatibleTextArray, default=list, nullable=False)
+
     volunteer_profile_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("volunteer_profiles.id", ondelete="CASCADE"),
@@ -242,4 +246,5 @@ from src.models.applications import VolunteerApplication  # noqa: E402
 from src.models.consent import ConsentRecord  # noqa: E402
 from src.models.events import EventRegistration  # noqa: E402
 from src.models.gamification import PointTransaction, VolunteerAchievement  # noqa: E402
+from src.models.media import MediaAsset  # noqa: E402
 from src.models.users import User  # noqa: E402

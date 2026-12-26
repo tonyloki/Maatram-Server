@@ -434,6 +434,8 @@ export interface GamificationSummaryResponse {
   total_hours: number | string;
   completed_events_count: number;
   badges_earned_count: number;
+  active_badges_unlocked: number;
+  active_badges_total: number;
   rank?: number | null;
   cycle_year: number;
 }

@@ -1,10 +1,4 @@
-"""Concurrent Load and Stress Benchmark Suite for Maatram Read-Heavy Endpoints.
-
-Evaluates:
-- 50 concurrent requests against Event Discovery
-- 50 concurrent requests against Leaderboard
-- Computes aggregate throughput (RPS), p50, p95, p99, and error rate (0%).
-"""
+"""Measure event discovery with both a shared session and distinct volunteer sessions."""
 
 import asyncio
 import statistics
@@ -13,10 +7,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from src.core.security import create_access_token, get_password_hash
-from src.main import app
 from src.models.consent import ConsentRecord
 from src.models.events import Event
 from src.models.users import User, UserSession
@@ -24,12 +17,13 @@ from src.models.volunteers import StudentProfile, VolunteerProfile
 
 
 @pytest.mark.asyncio
-async def test_concurrent_load_and_stress(client: AsyncClient, async_db):
+@pytest.mark.parametrize("distinct_users", [False, True], ids=["shared", "distinct"])
+async def test_concurrent_load_and_stress(client: AsyncClient, async_db, distinct_users):
     """Run concurrent load test simulating 50 simultaneous volunteer users."""
     # 1. Setup volunteer user and session
     user = User(
         id=uuid.uuid4(),
-        email="loadtest_volunteer@maatram.org",
+        email=f"loadtest_{uuid.uuid4().hex}@maatram.org",
         password_hash=get_password_hash("Pass1234!"),
         role="VOLUNTEER",
         status="APPROVED",
@@ -98,26 +92,52 @@ async def test_concurrent_load_and_stress(client: AsyncClient, async_db):
         is_revoked=False,
     )
     async_db.add(session)
-    await async_db.commit()
-
-    token = create_access_token(
-        user_id=user.id,
-        role=user.role,
-        status=user.status,
-        session_id=session.id,
-    )
-    headers = {"Authorization": f"Bearer {token}"}
-
     concurrency = 50
+    sessions = [session]
+    if distinct_users:
+        for _ in range(concurrency - 1):
+            uid = uuid.uuid4()
+            async_db.add(
+                User(
+                    id=uid,
+                    email=f"{uid}@example.org",
+                    password_hash=user.password_hash,
+                    role="VOLUNTEER",
+                    status="APPROVED",
+                )
+            )
+            other = UserSession(
+                id=uuid.uuid4(),
+                user_id=uid,
+                refresh_token_hash=uuid.uuid4().hex,
+                client_type="WEB",
+                expires_at=session.expires_at,
+                is_revoked=False,
+            )
+            sessions.append(other)
+            async_db.add(other)
+    await async_db.commit()
+    tokens = [
+        create_access_token(
+            user_id=item.user_id, role=user.role, status=user.status, session_id=item.id
+        )
+        for item in sessions
+    ]
 
-    async def fetch_events():
+    async def fetch_events(token: str) -> tuple[int, float]:
         t0 = time.perf_counter()
-        resp = await client.get("/api/v1/events?status=PUBLISHED", headers=headers)
-        t1 = time.perf_counter()
-        return resp.status_code, (t1 - t0) * 1000
+        resp = await client.get(
+            "/api/v1/events?status=PUBLISHED", headers={"Authorization": f"Bearer {token}"}
+        )
+        elapsed = (time.perf_counter() - t0) * 1000
+        if resp.status_code == 200:
+            assert len(resp.json()["items"]) == 10
+        return resp.status_code, elapsed
 
     total_t0 = time.perf_counter()
-    results = await asyncio.gather(*(fetch_events() for _ in range(concurrency)))
+    results = await asyncio.gather(
+        *(fetch_events(tokens[i % len(tokens)]) for i in range(concurrency))
+    )
     total_time = time.perf_counter() - total_t0
 
     status_codes = [r[0] for r in results]
@@ -133,7 +153,7 @@ async def test_concurrent_load_and_stress(client: AsyncClient, async_db):
     print("\n" + "=" * 60)
     print("CONCURRENT LOAD TEST RESULTS (50 Concurrent Requests)")
     print("=" * 60)
-    print(f"Target Endpoint:  /api/v1/events?status=PUBLISHED")
+    print("Target Endpoint:  /api/v1/events?status=PUBLISHED")
     print(f"Total Requests:   {concurrency}")
     print(f"Elapsed Time:     {total_time:.3f} s")
     print(f"Throughput:       {rps:.1f} req/sec")
@@ -145,3 +165,4 @@ async def test_concurrent_load_and_stress(client: AsyncClient, async_db):
 
     assert error_rate == 0.0
     assert rps > 15.0  # Verify high concurrent throughput across 50 requests
+    assert p95 < 250.0, f"p95 latency {p95:.2f} ms exceeded 250.0 ms SLA target"

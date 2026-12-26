@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback } from "react";
 import Image from "next/image";
 import {
   Trophy,
@@ -72,9 +73,7 @@ export default function AdminLeaderboardPage() {
     }
   }, [selectedCategory, selectedYear]);
 
-  useEffect(() => {
-    void loadLeaderboard();
-  }, [loadLeaderboard]);
+  usePageLoad(loadLeaderboard);
 
   // Admin Portal Display: Administrators always see actual names of all volunteers regardless of privacy consent
   const displayRows: DisplayLeaderboardRow[] = React.useMemo(() => {

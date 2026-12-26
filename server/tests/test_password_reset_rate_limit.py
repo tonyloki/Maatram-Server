@@ -1,6 +1,7 @@
 """Integration tests for password reset rate limiting and anti-enumeration protection."""
 
 import uuid
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,7 +57,7 @@ async def test_password_reset_ip_rate_limiting(client: AsyncClient, async_db: As
             "/api/v1/auth/password-reset/request",
             json={"email": email},
         )
-        assert res.status_code == 200, f"Request {i+1} failed unexpectedly"
+        assert res.status_code == 200, f"Request {i + 1} failed unexpectedly"
 
     # 6th request must trigger rate limit
     res_blocked = await client.post(
@@ -66,7 +67,30 @@ async def test_password_reset_ip_rate_limiting(client: AsyncClient, async_db: As
     assert res_blocked.status_code == 429
     assert res_blocked.headers.get("Retry-After") == "900"
     data = res_blocked.json()
-    assert data.get("error_code") == "RATE_LIMIT_EXCEEDED" or data.get("error", {}).get("code") == "RATE_LIMIT_EXCEEDED"
+    assert (
+        data.get("error_code") == "RATE_LIMIT_EXCEEDED"
+        or data.get("error", {}).get("code") == "RATE_LIMIT_EXCEEDED"
+    )
 
     # Clean up limiter records
     await pg_rate_limiter.reset(async_db)
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_cleanup_preserves_current_windows(async_db: AsyncSession) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from src.models.rate_limit import RateLimitAttempt
+
+    now = datetime.now(UTC)
+    async_db.add_all(
+        [
+            RateLimitAttempt(identifier=key, endpoint_key="login_ip", window_start=now - delta)
+            for key, delta in [("old", timedelta(days=2)), ("current", timedelta(minutes=1))]
+        ]
+    )
+    await async_db.flush()
+    await pg_rate_limiter.purge_expired(async_db)
+    assert list(await async_db.scalars(select(RateLimitAttempt.identifier))) == ["current"]

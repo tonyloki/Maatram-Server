@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, Suspense } from "react";
+import { usePageLoad } from "@/lib/use-page-load";
+import React, { useState, useCallback, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -76,7 +78,8 @@ function ProfileContent() {
   const [_error, setError] = useState<string | null>(null);
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<"info" | "preferences" | "consents" | "achievements">("info");
+  const params = useSearchParams();
+  const [activeTab, setActiveTab] = useState<"info" | "preferences" | "consents" | "achievements">(params.get("tab") === "achievements" ? "achievements" : "info");
 
   // Form states for "Personal Information" initialized dynamically
   const [firstName, setFirstName] = useState("");
@@ -164,9 +167,7 @@ function ProfileContent() {
     }
   }, [selectedYear]);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
+  usePageLoad(loadData);
 
   // Handle Consent Toggle
   const handleToggleConsent = async (key: keyof ConsentUpdate) => {
@@ -1135,7 +1136,10 @@ function ProfileContent() {
                                 }`}
                               >
                                 <div className="w-16 h-16 relative my-1">
-                                  <img
+                                  <Image
+                                    width={160}
+                                    height={160}
+                                    unoptimized
                                     src={resolveBadgeAssetSrc(b.icon_url)}
                                     alt={b.title}
                                     className={`w-full h-full object-contain ${
@@ -1377,7 +1381,10 @@ function ProfileContent() {
                           }`}
                         >
                           <div className="w-12 h-12 relative mb-1">
-                            <img
+                            <Image
+                              width={160}
+                              height={160}
+                              unoptimized
                               src={resolveBadgeAssetSrc(b.icon_url)}
                               alt={b.title}
                               className={`w-full h-full object-contain ${
